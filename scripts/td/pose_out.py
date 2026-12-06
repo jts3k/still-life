@@ -2,8 +2,8 @@
 
 Preferred: point the Select DAT `pose_json` at the MediaPipe plugin's pose DAT output (the plugin
 sends MediaPipe results as JSON). The parser below searches the JSON for lists of 33 {x, y, z}
-landmarks, so it does not depend on the plugin's key names; normalized image landmarks are
-preferred over world landmarks (a list whose x/y all lie in -0.5..1.5). Person 0 -> /raw, 1 -> /raw/1.
+landmarks, so it does not depend on the plugin's key names. Keys containing "world" are skipped
+(world landmarks are metres; the core wants normalized image coords). Person 0 -> /raw, 1 -> /raw/1.
 
 Alternative: point the Select CHOPs `pose_in0` / `pose_in1` (inside /project1/sl) at the MediaPipe plugin's pose
 landmark output. Accepted layouts, detected automatically:
