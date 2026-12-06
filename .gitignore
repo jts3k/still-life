@@ -18,3 +18,5 @@ Backup/
 # os
 .DS_Store
 Thumbs.db
+# media (large; back up elsewhere)
+videos/
