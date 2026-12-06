@@ -30,7 +30,7 @@ exec(open(project.folder + '/../scripts/td/build_network.py').read())
 
 This builds `/project1/sl`: OSC in/out, wireframe bodies (white = live, red = predicted ghost, grey = generated), text and status overlays, meters (`sl_chans` CHOP) and a control panel (`sl/panel`, custom parameters). Any parameter it couldn't set is listed in the Textport. Re-run it any time; it only replaces `/project1/sl`.
 
-**Camera:** point `sl/pose_in0` (and `pose_in1` for a second dancer) at the MediaPipe plugin's pose landmark CHOP. See [scripts/td/pose_out.py](scripts/td/pose_out.py) for the accepted layouts.
+**Camera:** point `sl/pose_json` (a Select DAT) at the MediaPipe plugin's pose DAT output (JSON; two people are handled). Or point `sl/pose_in0` / `pose_in1` at a landmark CHOP. See [scripts/td/pose_out.py](scripts/td/pose_out.py) for the accepted layouts.
 **Live:** `launch.py --audio-device "<name>"` (list devices with `scripts\services\audio_service.py --list`), and add `--stt` for speech.
 
 ## Code conventions

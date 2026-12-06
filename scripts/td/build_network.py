@@ -126,6 +126,8 @@ def build():
         make(sl, textDAT, n, -400, 400 - 150 * i)  # noqa: F821
 
     # ---- pose input from the MediaPipe plugin (point these at its output) ----
+    pj = make(sl, selectDAT, "pose_json", -600, -50)  # noqa: F821
+    pj.comment = "Set 'DATs' to the MediaPipe plugin's pose DAT output (JSON). See scripts/td/pose_out.py"
     for i in range(2):
         s = make(sl, selectCHOP, f"pose_in{i}", -600, -200 - 150 * i)  # noqa: F821
         s.comment = "Set 'CHOPs' to the MediaPipe plugin pose landmark CHOP (see scripts/td/pose_out.py)"
