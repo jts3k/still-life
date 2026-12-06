@@ -169,12 +169,13 @@ class Speaker:
         elif name in self.p:
             self.p[name] = float(value)
 
-    def tick(self, z: np.ndarray, dt: float) -> str:
-        """Called every control tick with the shared vector. Returns the characters due this tick."""
+    def tick(self, drive: np.ndarray, dt: float) -> str:
+        """Called every control tick with the 3-vector disturbance (text_level, text_bright,
+        text_onset from the control matrix). Returns the characters due this tick."""
         if self.pending is not None:
             self.model, self.pending = self.pending, None
-        # (energy, expansion, sharpness) ~ (level, brightness, onset), enveloped like the prototype
-        raw = np.clip(np.array([z[0], z[2], z[1]], np.float64), 0, 1)
+        # ~ (level, brightness, onset), enveloped like the prototype
+        raw = np.clip(np.asarray(drive, np.float64)[:3], 0, 1)
         k = np.where(raw > self.env, 0.5, 0.07)
         self.env += k * (raw - self.env)
         if self.p["on"] < 0.5:

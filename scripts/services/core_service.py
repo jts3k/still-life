@@ -7,7 +7,7 @@
 Listens on ports.core_in for /sl/in/* and /sl/ctrl/*; sends everything to ports.td_in (+ monitors).
 
 Control messages (/sl/ctrl/...):
-    horizon f | alpha f | rho f | leak f | input_gain f | noise f | gen_gain f | gen_smooth f | direct f
+    horizon f | alpha f | rho f | leak f | input_gain f | noise f | gen_gain f | gen_smooth f
     xmodal f            generated body: 0 reservoir motion .. 1 learned sound->body (needs paired takes)
     source s            live | sim | replay[:<session>]
     record/start [s]    take name           record/stop
@@ -16,6 +16,7 @@ Control messages (/sl/ctrl/...):
     preset s            config/presets/<name>.yaml (params, plus optional source)
     reset               clear reservoir state
     status              force a status message
+    matrix s            control matrix config/matrix/<name>.tsv (edits to the file apply live)
     text/<p> f          speaking reservoir: rho leak temp dist chaos rate gate on
     text/preset s       stage | echo | dream        text/retrain        text/reset_corpus
 """
@@ -36,6 +37,7 @@ import numpy as np  # noqa: E402
 from shared import config  # noqa: E402
 from shared.char_esn import Speaker  # noqa: E402
 from shared.engine import CoreModel, Engine, train  # noqa: E402
+from shared.matrix import Matrix, default_matrix  # noqa: E402
 from shared.osc import Receiver, Sender  # noqa: E402
 from shared.recorder import (Recorder, concat_sessions, load_session, resolve_session,  # noqa: E402
                              resolve_sessions)
@@ -46,6 +48,7 @@ DEFAULT_MODEL = config.MODELS / "core.npz"
 FALLBACK_MODEL = config.MODELS / "core_sim.npz"
 CORPUS = config.CONFIG / "corpus" / "still_life.txt"
 LIVE_CORPUS = config.DATA / "corpus_live.txt"       # words heard by STT (gitignored, persists)
+MATRICES = config.CONFIG / "matrix"
 
 
 def log(*a):
@@ -67,6 +70,9 @@ class CoreService:
         self.ticks = 0
         self.tick_ms = 0.0
         self.A = {s.name: s.address for s in schema.streams.values()}
+        self.matrix_path: Path | None = None
+        self.matrix_mtime = 0.0
+        self.load_matrix("default")
         self.speaker = None
         if speaker:
             try:
@@ -81,7 +87,9 @@ class CoreService:
             if name in self.engine.params:
                 self.engine.set_param(name, float(arg))
                 return
-            if name.startswith("text/"):
+            if name == "matrix":
+                self.load_matrix(str(arg or "default"))
+            elif name.startswith("text/"):
                 self.text_ctrl(name[5:], arg)
             elif name == "source":
                 self.set_source(str(arg or "live"))
@@ -111,6 +119,34 @@ class CoreService:
         except Exception as e:                     # a bad control message must never stop the show
             self.say(f"ctrl {name} failed: {e}")
             traceback.print_exc()
+
+    def load_matrix(self, name: str):
+        path = MATRICES / f"{name}.tsv"
+        if not path.exists():
+            if name != "default":
+                raise FileNotFoundError(f"no matrix {path.name}")
+            MATRICES.mkdir(parents=True, exist_ok=True)
+            default_matrix().save(path)
+        self.matrix_path = path
+        self._reload_matrix(force=True)
+
+    def _reload_matrix(self, force=False):
+        """Pick up edits to the active matrix file (from TD, Excel or a text editor)."""
+        try:
+            mt = self.matrix_path.stat().st_mtime
+        except OSError:
+            return
+        if not force and mt == self.matrix_mtime:
+            return
+        self.matrix_mtime = mt
+        try:
+            m = Matrix.load(self.matrix_path)
+        except Exception as e:
+            self.say(f"matrix {self.matrix_path.name} unreadable: {e}")
+            return
+        self.engine.matrix = m
+        warn = f" ({'; '.join(m.warnings[:3])})" if m.warnings else ""
+        self.say(f"matrix {m.name}{warn}")
 
     def text_ctrl(self, sub: str, arg):
         if self.speaker is None:
@@ -146,6 +182,8 @@ class CoreService:
         d = config.load_yaml(p)
         for k, v in (d.get("params") or {}).items():
             self.engine.set_param(k, v)
+        if d.get("matrix"):
+            self.load_matrix(str(d["matrix"]))
         for k, v in (d.get("text") or {}).items():
             self.text_ctrl(k, v)
         if d.get("source"):
@@ -192,6 +230,7 @@ class CoreService:
 
     def send_status(self):
         st = {"msg": self.message, "source": self.source.name, "model": self.model_name,
+              "matrix": self.engine.matrix.name,
               "trained": bool(self.engine.model.meta.get("trained")),
               "recording": self.recorder.active, "rec_seconds": round(self.recorder.seconds, 1),
               "training": bool(self.training and self.training.is_alive()),
@@ -205,6 +244,8 @@ class CoreService:
             self.pending_model = None
             self.engine.set_model(model)
             self.model_name = name
+        if self.ticks % 30 == 0 and self.matrix_path is not None:
+            self._reload_matrix()
         if self.rx:
             for name, args in self.rx.drain(self.rx.ctrl):
                 self.handle_ctrl(name, args)
@@ -225,7 +266,7 @@ class CoreService:
         out = self.engine.tick({k: v for k, (v, _) in vec.items()}, poses)
         self.send(out, vec)
         if self.speaker:
-            chunk = self.speaker.tick(out["z"], 1.0 / self.schema.control_rate)
+            chunk = self.speaker.tick(out["text_drive"], 1.0 / self.schema.control_rate)
             if chunk:
                 self.tx.send(self.A["text"], [chunk])
         self.ticks += 1
@@ -241,6 +282,7 @@ class CoreService:
         tx.send(A["z"], out["z"])
         tx.send(A["state"], out["state"])
         tx.send(A["audio_params"], out["audio_params"])
+        tx.send(A["matrix_out"], out["matrix"])
         if "audio_pred" in out:
             tx.send(A["audio_pred"], out["audio_pred"])
         tx.send(A["pose_feat"], out["pose_feat"])

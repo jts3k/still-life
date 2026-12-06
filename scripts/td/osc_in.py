@@ -17,6 +17,7 @@ VEC = {
     "/sl/in/speech/rate": "speech_rate",
     "/sl/out/audio/params": "audio_params",
     "/sl/out/audio/pred": "audio_pred",
+    "/sl/out/matrix": "matrix",
 }
 
 

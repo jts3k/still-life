@@ -1,2 +1,3 @@
-# Teach the grammar: low feedback, audio params follow the shared vector one-to-one.
-params: {alpha: 1.0, rho: 0.7, leak: 0.3, direct: 1.0, gen_gain: 0.6}
+# Teach the grammar: low feedback; the 'legible' matrix wires raw inputs straight to outputs.
+matrix: legible
+params: {alpha: 1.0, rho: 0.7, leak: 0.3, gen_gain: 0.6}

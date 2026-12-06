@@ -3,13 +3,14 @@
 Called from the generated Parameter Execute DAT shim (panel_exec). Parameter names map to control
 names by lowercasing (Horizon -> /sl/ctrl/horizon). Pulses map via PULSES.
 """
-FLOATS = ("Horizon", "Alpha", "Rho", "Leak", "Inputgain", "Noise", "Gengain", "Gensmooth", "Direct", "Xmodal")
+FLOATS = ("Horizon", "Alpha", "Rho", "Leak", "Inputgain", "Noise", "Gengain", "Gensmooth", "Xmodal")
 PULSES = {
     "Recordstart": lambda p: ("record/start", [str(p.Take.eval() or "take")]),
     "Recordstop": lambda p: ("record/stop", []),
     "Train": lambda p: ("train", [str(p.Trainon.eval() or "last")]),
     "Reset": lambda p: ("reset", []),
     "Resync": None,     # re-send every float, e.g. after the core restarts
+    "Reloadmatrix": None,
 }
 
 
@@ -31,6 +32,10 @@ def on_value_change(par, prev):
         if src == "replay":
             src = "replay:" + (panel.par.Replaytake.eval() or "last")
         _send("source", [src])
+    elif par.name == "Matrix":
+        name = par.eval() or "default"
+        op("matrix_py").module.load(name)  # noqa: F821
+        _send("matrix", [name])
     elif par.name == "Preset":
         if par.eval():
             _send("preset", [par.eval()])
@@ -40,6 +45,10 @@ def on_pulse(par):
     panel = par.owner
     if par.name == "Resync":
         send_all(panel)
+        _send("matrix", [panel.par.Matrix.eval() or "default"])
+        return
+    if par.name == "Reloadmatrix":
+        op("matrix_py").module.load(panel.par.Matrix.eval() or "default")  # noqa: F821
         return
     f = PULSES.get(par.name)
     if f:

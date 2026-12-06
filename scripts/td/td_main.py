@@ -61,10 +61,14 @@ def set_status(js):
         s["status"] = json.loads(js)
     except ValueError:
         return
+    st = s["status"]
+    panel = sl().op("panel")
+    mname = st.get("matrix")
+    if mname and panel is not None and hasattr(panel.par, "Matrix") and panel.par.Matrix.eval() != mname:
+        panel.par.Matrix = mname            # a preset switched the matrix: follow it
     dat = sl().op("status")
     if dat is not None:
-        st = s["status"]
         dat.text = (f"{st.get('msg', '')}\n"
-                    f"source {st.get('source')}  model {st.get('model')}  "
+                    f"source {st.get('source')}  model {st.get('model')}  matrix {st.get('matrix')}  "
                     f"{'REC ' + str(st.get('rec_seconds')) + 's' if st.get('recording') else ''}"
                     f"{' TRAINING' if st.get('training') else ''}  tick {st.get('tick_ms')} ms")

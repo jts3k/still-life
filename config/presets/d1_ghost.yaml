@@ -1,2 +1,2 @@
 # D1: live body + predicted ghost (follows the dancer, half a second ahead)
-params: {horizon: 0.5, alpha: 1.0, rho: 0.95, leak: 0.1, input_gain: 1.0, noise: 0.0, direct: 0.0}
+params: {horizon: 0.5, alpha: 1.0, rho: 0.95, leak: 0.1, input_gain: 1.0, noise: 0.0}

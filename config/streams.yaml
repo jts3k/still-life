@@ -83,6 +83,12 @@ streams:
     range: [-3, 3]
     labels: landmarks33_xyz
     doc: Generated / cross-modal pose (sound -> body).
+  matrix_out:
+    address: /sl/out/matrix
+    dims: 15
+    range: [0, 1]
+    labels: [amp, pitch, brightness, density, roughness, space, pan, grain, text_level, text_bright, text_onset, live_alpha, ghost_alpha, gen_alpha, text_alpha]
+    doc: All control-matrix destinations (config/matrix/<name>.tsv). audio_params = the first 8.
   audio_pred:
     address: /sl/out/audio/pred
     dims: 11

@@ -1,0 +1,25 @@
+source	amp	pitch	brightness	density	roughness	space	pan	grain	text_level	text_bright	text_onset	live_alpha	ghost_alpha	gen_alpha	text_alpha
+const		0.1					0.5					1	0.3	0.5	1
+energy															
+level	1								1						
+brightness			1							1					
+onset				1							1				
+low															
+mid															
+high															
+qom	0.6														
+travel								1							
+sharpness					1										
+extension						1									
+height		0.8													
+spread															
+tilt															
+asymmetry															
+speech															
+energy_pred															
+surprise															
+res1															
+res2															
+res3															
+res4															
+learned_sound															

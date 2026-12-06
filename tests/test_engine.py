@@ -80,3 +80,26 @@ def test_crossmodal_stage_b(model, schema, sim_test):
     for t in range(120):
         o = e.tick({"audio_feat": sim_test["audio_feat"][t]}, [(sim_test["pose_raw_0"][t], True)])
     assert o["audio_pred"].shape == (11,) and np.all(np.isfinite(o["pose_gen"]))
+
+
+def test_matrix_parse_apply_roundtrip():
+    from shared.matrix import Matrix, default_matrix, DEST_NAMES
+    m = default_matrix()
+    m2 = Matrix.parse(m.to_tsv())
+    assert np.allclose(m.G, m2.G) and not m2.warnings
+    bad = Matrix.parse("source\tamp\tnope\nlevel\t2\t1\nghost\t1\t1\nonset\tx\t\n")
+    assert bad.G[2, 0] == 2 and len(bad.warnings) == 3
+    out = bad.apply({"level": 0.3})
+    assert np.isclose(out[0], 0.6) and out.shape == (len(DEST_NAMES),)
+    assert np.all(Matrix().apply({"level": 1.0}) == 0)
+
+
+def test_engine_matrix_outputs(model, schema, sim_test):
+    from shared.matrix import legible_matrix
+    model.esn.reset()
+    e = Engine(schema, model)
+    e.matrix = legible_matrix()
+    o = e.tick({"audio_feat": sim_test["audio_feat"][100]}, [(sim_test["pose_raw_0"][100], True)])
+    assert o["matrix"].shape == (15,) and np.isclose(o["visual"][0], 1.0)
+    assert np.isclose(o["audio_params"][2], min(1, sim_test["audio_feat"][100][1]), atol=1e-5)
+    assert set(o["sources"]) >= {"qom", "res4", "surprise", "energy_pred"}

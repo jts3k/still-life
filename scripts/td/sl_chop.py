@@ -10,6 +10,9 @@ LABELS = {
     "state": ["pc0", "pc1", "pc2"],
     "audio_pred": ["level", "brightness", "onset"] + [f"mel{i}" for i in range(8)],
 }
+# control-matrix destinations, exposed as out_<name> (mirror of scripts/shared/matrix.py DESTS)
+MATRIX_OUT = ["amp", "pitch", "brightness", "density", "roughness", "space", "pan", "grain",
+              "text_level", "text_bright", "text_onset", "live_alpha", "ghost_alpha", "gen_alpha", "text_alpha"]
 
 
 def onSetupParameters(scriptOp):
@@ -26,6 +29,10 @@ def onCook(scriptOp):
         for i, name in enumerate(labels):
             c = scriptOp.appendChan(f"{group}_{name}")
             c[0] = float(v[i]) if v is not None and i < len(v) else 0.0
+    mo = s["vec"].get("matrix")
+    for i, name in enumerate(MATRIX_OUT):
+        c = scriptOp.appendChan(f"out_{name}")
+        c[0] = float(mo[i]) if mo is not None and i < len(mo) else (1.0 if name.endswith("alpha") else 0.0)
     z = s["vec"].get("z")
     for i in range(24):
         c = scriptOp.appendChan(f"z{i}")

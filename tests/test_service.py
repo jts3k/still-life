@@ -55,3 +55,21 @@ def test_speaker_speaks_and_learns(schema, model, tmp_path, monkeypatch):
     svc.speaker.hear("the geophone hums under the floor")
     assert "geophone" in svc.speaker.corpus()
     assert (tmp_path / "corpus_live.txt").read_text(encoding="utf-8").startswith("the geophone")
+
+
+def test_matrix_file_hot_reload(schema, model, tmp_path, monkeypatch):
+    import services.core_service as cs
+    from shared.matrix import Matrix
+    monkeypatch.setattr(cs, "MATRICES", tmp_path)
+    tx = FakeSender()
+    svc = CoreService(schema, tx, None, model, "test", speaker=False)
+    assert (tmp_path / "default.tsv").exists()                # created on first run
+    m = Matrix(name="x"); m.set("const", "amp", 0.42)
+    m.save(tmp_path / "default.tsv")
+    import os, time
+    os.utime(tmp_path / "default.tsv", (time.time() + 5, time.time() + 5))
+    for _ in range(31):
+        svc.tick()
+    assert np.isclose(svc.engine.matrix.G[0, 0], 0.42)
+    amp = [v for a, v in tx.sent if a == "/sl/out/audio/params"][-1][0]
+    assert np.isclose(amp, 0.42)

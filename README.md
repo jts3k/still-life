@@ -51,9 +51,10 @@ This builds `/project1/sl`: OSC in/out, wireframe bodies (white = live, red = pr
 | Alpha | 1 = the room drives the reservoir · 0 = it runs on its own predictions (free-run) · in between = shared leadership |
 | Rho (feedback) | < 1 echoes fade · ~1.05 the ghost keeps moving after the dancer stops · ~1.2 bursts, then locks |
 | Leak | reservoir speed (low = slow, geological) |
-| Direct | legibility: audio params follow `z` one-to-one instead of passing through the reservoir |
 | Gen gain / smoothing | the generated (sound → body) figure |
 | Source | live · simulator · replay a recorded take (demo with no camera or mic) |
+
+**Control matrix** (`sl/matrix` table, `sl/matrix_help` explains every row and column): rows are sources (raw mic/body/speech features, reservoir signals `res1-4`, `energy_pred`, `surprise` = ghost-vs-dancer distance, `const` for baselines), columns are destinations (8 synth params, 3 speaking-reservoir disturbances, 4 visual opacities). `out = clip(Σ gain × source, 0, 1)`. Edits save to `config/matrix/<name>.tsv` and apply live; the panel's *Matrix* field switches files (`default`, `legible`, or make your own). Raw-input rows are the legible one-to-one routes; reservoir rows go through the ESN.
 
 Speaking reservoir (`/sl/ctrl/text/...`): `rate temp dist chaos gate rho leak on`, `text/preset stage|echo|dream`. Final STT phrases are added to its corpus (`data/corpus_live.txt`) and it retrains in the background, so what the dancers say becomes its vocabulary.
 
