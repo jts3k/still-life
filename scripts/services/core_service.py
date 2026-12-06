@@ -10,7 +10,7 @@ Control messages (/sl/ctrl/...):
     horizon f | alpha f | rho f | leak f | input_gain f | noise f | gen_gain f | gen_smooth f | direct f
     source s            live | sim | replay[:<session>]
     record/start [s]    take name           record/stop
-    train [s]           session name or 'last' (default) -> trains in background, hot-swaps
+    train [s]           last (default) | all | today | name[,name...] -> trains in background, hot-swaps
     model/load s        file in models/ (e.g. core.npz)
     preset s            config/presets/<name>.yaml (params, plus optional source)
     reset               clear reservoir state
@@ -33,7 +33,8 @@ import numpy as np  # noqa: E402
 from shared import config  # noqa: E402
 from shared.engine import CoreModel, Engine, train  # noqa: E402
 from shared.osc import Receiver, Sender  # noqa: E402
-from shared.recorder import Recorder, load_session, resolve_session  # noqa: E402
+from shared.recorder import (Recorder, concat_sessions, load_session, resolve_session,  # noqa: E402
+                             resolve_sessions)
 from shared.schema import Schema  # noqa: E402
 from shared.sources import LiveSource, ReplaySource, SimSource  # noqa: E402
 
@@ -126,21 +127,28 @@ class CoreService:
         if self.training and self.training.is_alive():
             self.say("already training")
             return
-        path = resolve_session(which)
+        paths = resolve_sessions(which)
+        label = paths[0].name if len(paths) == 1 else f"{len(paths)} takes"
 
         def job():
             try:
-                self.say(f"training on {path.name}...")
-                sess = load_session(path)
+                self.say(f"training on {label}...")
+                sess = concat_sessions([load_session(p) for p in paths])
                 model = train(sess, self.schema, log=lambda m: log(m))
-                model.meta["session"] = path.name
+                model.meta["session"] = [p.name for p in paths]
                 stamp = time.strftime("%Y%m%d-%H%M%S")
                 model.save(config.MODELS / f"core_{stamp}.npz")
                 model.save(DEFAULT_MODEL)
                 self.pending_model = (model, DEFAULT_MODEL.name)
                 r2 = model.meta["holdout_r2"]
-                self.say(f"trained on {path.name} ({model.meta['train_seconds']}s) "
-                         f"pose@0.5s R2={r2.get('pose@0.5s', '?')} (hold {r2.get('pose@0.5s_hold', '?')})")
+                got, hold = r2.get("pose@0.5s"), r2.get("pose@0.5s_hold")
+                warn = ""
+                if model.meta["tracked_seconds"] < 90:
+                    warn = " | short: record 2+ min of movement for a better ghost"
+                elif got is not None and hold is not None and got <= hold:
+                    warn = " | not beating 'hold' yet: record more varied takes"
+                self.say(f"trained on {label} ({model.meta['tracked_seconds']}s tracked, "
+                         f"{model.meta['train_seconds']}s) ghost R2={got} vs hold {hold}{warn}")
             except Exception as e:
                 self.say(f"training failed: {e}")
                 traceback.print_exc()

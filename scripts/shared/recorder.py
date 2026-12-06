@@ -151,3 +151,19 @@ def concat_sessions(sessions: list[dict], gap_seconds: float = 1.0) -> dict:
     res["_meta"] = {"take": "+".join(s.get("_meta", {}).get("take", "?") for s in sessions), "rate": rate}
     res["_text"] = [ev for s in sessions for ev in s.get("_text", [])]
     return res
+
+
+def resolve_sessions(spec: str | None, root: Path | None = None) -> list[Path]:
+    """'last' | 'all' | 'today' | comma-separated names -> session folders (oldest first)."""
+    spec = (spec or "last").strip()
+    takes = [t.parent for t in list_sessions(root)]
+    if spec == "all":
+        out = takes
+    elif spec == "today":
+        day = time.strftime("%Y%m%d")
+        out = [p for p in takes if p.name.startswith(day)]
+    else:
+        out = [resolve_session(s.strip(), root) for s in spec.split(",") if s.strip()]
+    if not out:
+        raise FileNotFoundError(f"no sessions for {spec!r}")
+    return out

@@ -1,0 +1,19 @@
+[project]
+name = "still-life-system"
+version = "0.1.0"
+description = "still, life learning system: input adapters -> shared latent -> ESN core -> output adapters"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=1.26",
+  "pyyaml>=6",
+  "python-osc>=1.8",
+]
+
+[project.optional-dependencies]
+audio = ["sounddevice>=0.4"]
+stt = ["faster-whisper>=1.0", "sentence-transformers>=2.7"]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["scripts"]
+testpaths = ["tests"]

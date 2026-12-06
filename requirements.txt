@@ -1,0 +1,8 @@
+# Services (outside TouchDesigner). Core + tests:
+numpy>=1.26
+pyyaml>=6
+python-osc>=1.8
+sounddevice>=0.4
+pytest>=8
+# Speech (stt_service) - install separately, see README:
+#   faster-whisper, sentence-transformers

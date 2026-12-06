@@ -15,13 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from shared import config, sim  # noqa: E402
 from shared.engine import train  # noqa: E402
-from shared.recorder import load_session, resolve_session  # noqa: E402
+from shared.recorder import concat_sessions, load_session, resolve_sessions  # noqa: E402
 from shared.schema import Schema  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--session", default="last")
+    ap.add_argument("--session", default="last", help="last | all | today | name[,name...]")
     ap.add_argument("--sim", action="store_true", help="train on a simulated dancer instead")
     ap.add_argument("--seconds", type=float, default=600, help="simulated length")
     ap.add_argument("--out", default=None)
@@ -38,8 +38,9 @@ def main():
         sess, name = sim.simulate_session(a.seconds, seed=a.seed), "sim"
         out = Path(a.out) if a.out else config.MODELS / "core_sim.npz"
     else:
-        path = resolve_session(a.session)
-        sess, name = load_session(path), path.name
+        paths = resolve_sessions(a.session)
+        sess = concat_sessions([load_session(p) for p in paths])
+        name = [p.name for p in paths]
         out = Path(a.out) if a.out else config.MODELS / "core.npz"
     model = train(sess, schema, n=a.n, seed=a.seed, lam=a.lam, leak=a.leak, rho=a.rho)
     model.meta["session"] = name
