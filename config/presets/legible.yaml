@@ -1,0 +1,2 @@
+# Teach the grammar: low feedback, audio params follow the shared vector one-to-one.
+params: {alpha: 1.0, rho: 0.7, leak: 0.3, direct: 1.0, gen_gain: 0.6}

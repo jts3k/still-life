@@ -1,0 +1,2 @@
+# Gallery idle: autonomous, self-sustaining, noisy. Nobody needs to be in the room.
+params: {alpha: 0.0, rho: 1.2, leak: 0.08, noise: 0.03, gen_gain: 1.0}

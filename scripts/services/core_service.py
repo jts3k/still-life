@@ -15,6 +15,8 @@ Control messages (/sl/ctrl/...):
     preset s            config/presets/<name>.yaml (params, plus optional source)
     reset               clear reservoir state
     status              force a status message
+    text/<p> f          speaking reservoir: rho leak temp dist chaos rate gate on
+    text/preset s       stage | echo | dream        text/retrain        text/reset_corpus
 """
 from __future__ import annotations
 
@@ -31,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np  # noqa: E402
 
 from shared import config  # noqa: E402
+from shared.char_esn import Speaker  # noqa: E402
 from shared.engine import CoreModel, Engine, train  # noqa: E402
 from shared.osc import Receiver, Sender  # noqa: E402
 from shared.recorder import (Recorder, concat_sessions, load_session, resolve_session,  # noqa: E402
@@ -40,6 +43,8 @@ from shared.sources import LiveSource, ReplaySource, SimSource  # noqa: E402
 
 DEFAULT_MODEL = config.MODELS / "core.npz"
 FALLBACK_MODEL = config.MODELS / "core_sim.npz"
+CORPUS = config.CONFIG / "corpus" / "still_life.txt"
+LIVE_CORPUS = config.DATA / "corpus_live.txt"       # words heard by STT (gitignored, persists)
 
 
 def log(*a):
@@ -48,7 +53,7 @@ def log(*a):
 
 class CoreService:
     def __init__(self, schema: Schema, sender: Sender, receiver: Receiver | None, model: CoreModel,
-                 model_name: str = "?", n_dancers: int = 2):
+                 model_name: str = "?", n_dancers: int = 2, speaker: bool = True):
         self.schema, self.tx, self.rx = schema, sender, receiver
         self.n_dancers = n_dancers
         self.engine = Engine(schema, model, n_dancers)
@@ -61,6 +66,12 @@ class CoreService:
         self.ticks = 0
         self.tick_ms = 0.0
         self.A = {s.name: s.address for s in schema.streams.values()}
+        self.speaker = None
+        if speaker:
+            try:
+                self.speaker = Speaker(CORPUS.read_text(encoding="utf-8"), LIVE_CORPUS, log=log)
+            except Exception as e:
+                log(f"speaking reservoir disabled: {e}")
 
     # ---------------- control ----------------
     def handle_ctrl(self, name: str, args: list):
@@ -69,7 +80,9 @@ class CoreService:
             if name in self.engine.params:
                 self.engine.set_param(name, float(arg))
                 return
-            if name == "source":
+            if name.startswith("text/"):
+                self.text_ctrl(name[5:], arg)
+            elif name == "source":
                 self.set_source(str(arg or "live"))
             elif name == "record/start":
                 self.recorder.start(str(arg or "take"), {"source": self.source.name,
@@ -98,6 +111,19 @@ class CoreService:
             self.say(f"ctrl {name} failed: {e}")
             traceback.print_exc()
 
+    def text_ctrl(self, sub: str, arg):
+        if self.speaker is None:
+            raise RuntimeError("speaking reservoir is disabled")
+        if sub == "retrain":
+            self.speaker.retrain()
+        elif sub == "reset_corpus":
+            self.speaker.reset_corpus()
+            self.say("speaker corpus reset")
+        elif sub == "preset":
+            self.speaker.set("preset", str(arg))
+        else:
+            self.speaker.set(sub, float(arg))
+
     def set_source(self, spec: str):
         if spec == "live":
             if self.rx is None:
@@ -119,6 +145,8 @@ class CoreService:
         d = config.load_yaml(p)
         for k, v in (d.get("params") or {}).items():
             self.engine.set_param(k, v)
+        for k, v in (d.get("text") or {}).items():
+            self.text_ctrl(k, v)
         if d.get("source"):
             self.set_source(d["source"])
         self.say(f"preset {name}")
@@ -183,6 +211,9 @@ class CoreService:
                 self.recorder.add_text(stream, args)
                 if stream == "speech_text":
                     self.tx.send(self.A["speech_text"], args)       # echo for TD display
+                    final = len(args) < 2 or bool(args[1])
+                    if final and self.speaker and args:
+                        self.speaker.hear(str(args[0]))             # what they say becomes its vocabulary
 
         vec, poses = self.source.read()
         rec = dict(vec)
@@ -192,6 +223,10 @@ class CoreService:
 
         out = self.engine.tick({k: v for k, (v, _) in vec.items()}, poses)
         self.send(out, vec)
+        if self.speaker:
+            chunk = self.speaker.tick(out["z"], 1.0 / self.schema.control_rate)
+            if chunk:
+                self.tx.send(self.A["text"], [chunk])
         self.ticks += 1
 
     def send(self, out: dict, vec: dict):

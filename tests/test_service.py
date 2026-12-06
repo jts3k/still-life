@@ -39,3 +39,19 @@ def test_service_ticks_and_controls(schema, model, tmp_path):
     status = json.loads([v for a, v in tx.sent if a == "/sl/core/status"][-1][0])
     assert status["msg"] == "unknown control bogus"
     assert (svc.recorder.last_path / "take.npz").exists()
+
+
+def test_speaker_speaks_and_learns(schema, model, tmp_path, monkeypatch):
+    import services.core_service as cs
+    monkeypatch.setattr(cs, "LIVE_CORPUS", tmp_path / "corpus_live.txt")
+    tx = FakeSender()
+    svc = CoreService(schema, tx, None, model, "test")
+    svc.handle_ctrl("text/rate", [30])
+    svc.handle_ctrl("text/preset", ["echo"])
+    for _ in range(120):
+        svc.tick()
+    text = "".join(v[0] for a, v in tx.sent if a == "/sl/out/text")
+    assert len(text) > 20
+    svc.speaker.hear("the geophone hums under the floor")
+    assert "geophone" in svc.speaker.corpus()
+    assert (tmp_path / "corpus_live.txt").read_text(encoding="utf-8").startswith("the geophone")

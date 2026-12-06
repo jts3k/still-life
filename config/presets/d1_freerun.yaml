@@ -1,0 +1,3 @@
+# D1b: cut the ghost loose. It keeps dancing on its own momentum after the dancer stops.
+# Raise rho toward 1.1 for longer echoes; ~1.2 bursts then locks.
+params: {horizon: 0.5, alpha: 0.0, rho: 1.05, leak: 0.1, noise: 0.01}

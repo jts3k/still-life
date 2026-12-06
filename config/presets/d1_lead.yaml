@@ -1,0 +1,2 @@
+# D1c: shared leadership. Half driven, half autonomous: the ghost drifts away and is pulled back.
+params: {horizon: 1.0, alpha: 0.5, rho: 1.0, leak: 0.1}
