@@ -8,6 +8,7 @@ Listens on ports.core_in for /sl/in/* and /sl/ctrl/*; sends everything to ports.
 
 Control messages (/sl/ctrl/...):
     horizon f | alpha f | rho f | leak f | input_gain f | noise f | gen_gain f | gen_smooth f | direct f
+    xmodal f            generated body: 0 reservoir motion .. 1 learned sound->body (needs paired takes)
     source s            live | sim | replay[:<session>]
     record/start [s]    take name           record/stop
     train [s]           last (default) | all | today | name[,name...] -> trains in background, hot-swaps
@@ -240,6 +241,8 @@ class CoreService:
         tx.send(A["z"], out["z"])
         tx.send(A["state"], out["state"])
         tx.send(A["audio_params"], out["audio_params"])
+        if "audio_pred" in out:
+            tx.send(A["audio_pred"], out["audio_pred"])
         tx.send(A["pose_feat"], out["pose_feat"])
         for k in ("audio_feat", "speech_rate"):                     # echo inputs for meters
             tx.send(A[k], vec[k][0])

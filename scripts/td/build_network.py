@@ -222,6 +222,7 @@ def build():
     fl("Gengain", "Generated body: amount", 0.0, 2.0, 1.0)
     fl("Gensmooth", "Generated body: smoothing", 0.0, 0.99, 0.85)
     fl("Direct", "Direct one-to-one (legibility)", 0.0, 1.0, 0.0)
+    fl("Xmodal", "Generated body: reservoir (0) / learned (1)", 0.0, 1.0, 0.6)
     src = pg.appendMenu("Source", label="Input source")[0]
     src.menuNames = ["live", "sim", "replay"]
     src.menuLabels = ["Live (camera + mic)", "Simulator", "Replay a take"]

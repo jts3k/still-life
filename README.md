@@ -61,7 +61,7 @@ Speaking reservoir (`/sl/ctrl/text/...`): `rate temp dist chaos gate rho leak on
 
 - **D0** ✅ inputs normalized to a 60 Hz contract · synchronized recorder · one-click multi-take training · simulator + replay sources · meters
 - **D1** ✅ ghost (residual horizon readouts; it beats "hold" from about 60 s of training data) · free-run · driven/autonomous blend
-- **D2** ◐ Stage A: generated body moves through the dancers' own pose PCA space, driven by the reservoir · body → audio params. CCA is implemented and tested (`shared/latent.py`) but not wired in yet: it needs paired takes.
+- **D2** ✅ Stage A: the generated body moves through the dancers' own pose PCA space, driven by the reservoir. Stage B: training on takes with sound fits CCA (audio ↔ body), giving learned sound → body (`Xmodal` blends it in) and body → sound (`/sl/out/audio/pred`, "what the movement sounds like", for Max/TD to map onto synths).
 - **D3** ✅ speaking reservoir ported, driven by `z`, learns from STT. Voice (espeak-ng) not done.
 - **Not yet verified in TD:** `build_network.py` and the `scripts/td/` runtime are untested in TouchDesigner (written against the TD Python API). First thing to run.
 - Stretch: residue drawing from `/sl/core/state` (3-D PCA of the reservoir, already streamed) · slow layer · transducers.

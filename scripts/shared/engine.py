@@ -20,7 +20,7 @@ import numpy as np
 
 from . import features_pose as fp
 from .esn import ESN
-from .latent import LatentMap, PosePCA, ridge
+from .latent import CCA, LatentMap, PosePCA, ridge
 from .schema import Schema
 
 HORIZONS_S = (0.25, 0.5, 1.0, 2.0)
@@ -37,6 +37,10 @@ class CoreModel:
     R_gen: np.ndarray | None = None             # (k, n) Stage A generator projection
     R_aud: np.ndarray | None = None             # (m-1, n) Stage A audio projection
     meta: dict = field(default_factory=dict)
+    # Stage B cross-modal (from paired takes): CCA audio <-> body, plus maps through the shared space
+    cca: CCA | None = None
+    W_a2p: np.ndarray | None = None             # [audio canonical; 1] -> pose PCs   (sound -> body)
+    W_p2a: np.ndarray | None = None             # [body canonical; 1]  -> audio feat (body -> sound)
 
     @classmethod
     def untrained(cls, schema: Schema, n: int = 400, seed: int = 0, pca: PosePCA | None = None,
@@ -64,6 +68,9 @@ class CoreModel:
             d.update(self.pca.to_dict())
         for h, W in self.W_pose.items():
             d[f"W_pose_{h:g}"] = W
+        if self.cca is not None:
+            d.update(self.cca.to_dict())
+            d["W_a2p"], d["W_p2a"] = self.W_a2p, self.W_p2a
         tmp = path.with_name(path.stem + ".tmp.npz")
         np.savez_compressed(tmp, **d)
         tmp.replace(path)
@@ -75,8 +82,11 @@ class CoreModel:
             d = dict(d)
         pca = PosePCA.from_dict(d) if "pca_mean" in d else None
         W_pose = {float(h): d[f"W_pose_{float(h):g}"] for h in d["horizons"]}
-        return cls(ESN.from_dict(d), pca, d["W_next"], W_pose, d["R_gen"], d["R_aud"],
-                   json.loads(str(d["meta"])))
+        m = cls(ESN.from_dict(d), pca, d["W_next"], W_pose, d["R_gen"], d["R_aud"],
+                json.loads(str(d["meta"])))
+        if "cca_Wx" in d:
+            m.cca, m.W_a2p, m.W_p2a = CCA.from_dict(d), d["W_a2p"], d["W_p2a"]
+        return m
 
 
 # --------------------------------------------------------------------------------------------
@@ -119,6 +129,7 @@ DEFAULT_PARAMS = {
     "gen_gain": 1.0,     # Stage A generated body: amplitude of movement
     "gen_smooth": 0.85,  # Stage A generated body: smoothing (0..0.99)
     "direct": 0.0,       # legibility: 1 = audio params follow z directly (one-to-one), 0 = via reservoir
+    "xmodal": 0.6,       # generated body: 0 = reservoir motion (Stage A), 1 = learned sound->body (CCA)
 }
 
 
@@ -145,6 +156,7 @@ class Engine:
         self.z_hat = np.zeros(self.D, np.float32)
         k = model.pca.k if model.pca is not None else 0
         self.gen_pcs = np.zeros(k, np.float32)
+        self.xm_pcs = np.zeros(k, np.float32)
         self.x_mean = None
 
     def set_param(self, name: str, value: float):
@@ -197,9 +209,19 @@ class Engine:
             pc0 = self.latent.pc0
             now = u[pc0:pc0 + k]
             out["pose_pred"] = m.pca.decode(now + self._horizon_readout(phi, p["horizon"]))
-            out["pose_gen"] = self._generate(x)
+            out["pose_gen"] = self._generate(x, frames)
+        if m.cca is not None:
+            out["audio_pred"] = self._body_to_sound(pose_feat, pcs)
         out["audio_params"] = self._audio(x, u, z_ext)
         return out
+
+    def _body_to_sound(self, pose_feat, pcs):
+        """Stage B body->sound: the audio features this movement has co-occurred with."""
+        m = self.model
+        if pcs is None:
+            return np.zeros(m.W_p2a.shape[1], np.float32)
+        up = m.cca.transform_y(np.concatenate([pose_feat, pcs]))
+        return np.clip(np.append(up, 1.0) @ m.W_p2a, 0, 1).astype(np.float32)
 
     def _horizon_readout(self, phi, h):
         W_pose = self.model.W_pose
@@ -221,13 +243,19 @@ class Engine:
         self.x_mean += (x - self.x_mean) / (10 * self.rate)
         return x - self.x_mean
 
-    def _generate(self, x):
-        """Stage A sound->body: the reservoir 'dances' through the dancers' own pose space."""
-        p = self.params
-        target = np.tanh(self.model.R_gen @ self._centered(x)) * p["gen_gain"]
+    def _generate(self, x, frames):
+        """sound->body. Stage A: the reservoir 'dances' through the dancers' own pose space.
+        Stage B (if trained on paired takes): audio -> CCA space -> pose PCs, blended by xmodal."""
+        p, m = self.params, self.model
+        target = np.tanh(m.R_gen @ self._centered(x)) * p["gen_gain"]
+        if m.cca is not None:
+            ua = m.cca.transform_x(frames["audio_feat"])
+            xm = np.clip(np.append(ua, 1.0) @ m.W_a2p, -1.5, 1.5)
+            w = float(np.clip(p["xmodal"], 0, 1))
+            target = (1 - w) * target + w * xm * max(p["gen_gain"], 0.0)
         s = float(np.clip(p["gen_smooth"], 0, 0.99))
         self.gen_pcs = (s * self.gen_pcs + (1 - s) * target).astype(np.float32)
-        return self.model.pca.decode(self.gen_pcs)
+        return m.pca.decode(self.gen_pcs)
 
     def _audio(self, x, u, z_ext):
         p = self.params
@@ -326,6 +354,9 @@ def train(session: dict, schema: Schema, n: int = 400, seed: int = 0, lam: float
         s = max(1, int(round(h * rate)))
         ok = target_ok & np.roll(target_ok, -s)
         model.W_pose[float(h)] = fit(ok, s, pcs, f"pose@{h:g}s")
+    xm_report = _fit_crossmodal(model, frames["audio_feat"], pose_feat, pcs, present, lam)
+    if xm_report:
+        report.update(xm_report)
     model.meta = {"trained": True, "frames": int(T), "seconds": round(T / rate, 1),
                   "tracked_seconds": round(float(present.sum()) / rate, 1), "n": n, "seed": seed,
                   "lam": chosen, "rho": rho, "leak": leak, "z_labels": schema["z"].labels,
@@ -334,6 +365,23 @@ def train(session: dict, schema: Schema, n: int = 400, seed: int = 0, lam: float
                   "created": time.strftime("%Y-%m-%d %H:%M:%S")}
     log(f"trained in {model.meta['train_seconds']}s on {model.meta['seconds']}s: {report}")
     return model
+
+
+def _fit_crossmodal(model: CoreModel, audio: np.ndarray, pose_feat: np.ndarray, pcs: np.ndarray,
+                    present: np.ndarray, lam: float, k: int = 4) -> dict:
+    """Stage B: CCA between synchronized audio features and body (descriptors + PCs), then linear
+    maps through the canonical space in both directions. Needs frames where both are active."""
+    rows = present & (audio[:, 0] > 0.02)
+    if rows.sum() < 20 * 60:                   # < ~20 s of paired activity: skip, Stage A only
+        return {}
+    X, Y = audio[rows], np.hstack([pose_feat, pcs])[rows]
+    cca = CCA.fit(X, Y, k=k, reg=1e-2)
+    ua, up = cca.transform_x(X), cca.transform_y(Y)
+    one = np.ones((len(X), 1))
+    model.cca = cca
+    model.W_a2p = ridge(np.hstack([ua, one]), pcs[rows], lam)
+    model.W_p2a = ridge(np.hstack([up, one]), X, lam)
+    return {"cca_corr": [round(float(c), 3) for c in cca.corr], "paired_seconds": round(float(rows.sum()) / 60, 1)}
 
 
 def evaluate(model: CoreModel, session: dict, schema: Schema, horizon: float = 0.5,

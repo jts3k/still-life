@@ -3,7 +3,7 @@
 Called from the generated Parameter Execute DAT shim (panel_exec). Parameter names map to control
 names by lowercasing (Horizon -> /sl/ctrl/horizon). Pulses map via PULSES.
 """
-FLOATS = ("Horizon", "Alpha", "Rho", "Leak", "Inputgain", "Noise", "Gengain", "Gensmooth", "Direct")
+FLOATS = ("Horizon", "Alpha", "Rho", "Leak", "Inputgain", "Noise", "Gengain", "Gensmooth", "Direct", "Xmodal")
 PULSES = {
     "Recordstart": lambda p: ("record/start", [str(p.Take.eval() or "take")]),
     "Recordstop": lambda p: ("record/stop", []),

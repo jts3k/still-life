@@ -69,3 +69,14 @@ def test_recorder_roundtrip_and_concat(tmp_path, schema):
     both = concat_sessions([s, s])
     assert both["audio_feat"].shape[0] == 2 * (30 + 60) and len(both["t"]) == 180   # 1 s gap per take
     assert not both["audio_feat_fresh"][30:90].any()
+
+
+def test_crossmodal_stage_b(model, schema, sim_test):
+    assert model.cca is not None, "sim audio is coupled to movement, so CCA should be fitted"
+    assert model.meta["holdout_r2"]["cca_corr"][0] > 0.5
+    model.esn.reset()
+    e = Engine(schema, model)
+    e.set_param("xmodal", 1.0)
+    for t in range(120):
+        o = e.tick({"audio_feat": sim_test["audio_feat"][t]}, [(sim_test["pose_raw_0"][t], True)])
+    assert o["audio_pred"].shape == (11,) and np.all(np.isfinite(o["pose_gen"]))

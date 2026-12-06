@@ -83,6 +83,14 @@ streams:
     range: [-3, 3]
     labels: landmarks33_xyz
     doc: Generated / cross-modal pose (sound -> body).
+  audio_pred:
+    address: /sl/out/audio/pred
+    dims: 11
+    range: [0, 1]
+    labels: [level, brightness, onset, mel0, mel1, mel2, mel3, mel4, mel5, mel6, mel7]
+    doc: >
+      Body -> sound (Stage B, after training on paired takes). The audio features this movement
+      has co-occurred with, i.e. what the body sounds like. Map to synths in Max/TD.
   audio_params:
     address: /sl/out/audio/params
     dims: 8

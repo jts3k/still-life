@@ -8,6 +8,7 @@ LABELS = {
     "pose_feat": ["qom", "travel", "sharpness", "extension", "height", "spread", "tilt", "asymmetry"],
     "audio_params": ["amp", "pitch", "brightness", "density", "roughness", "space", "pan", "grain"],
     "state": ["pc0", "pc1", "pc2"],
+    "audio_pred": ["level", "brightness", "onset"] + [f"mel{i}" for i in range(8)],
 }
 
 
