@@ -46,6 +46,29 @@ def setp(o, name, value, expr=False):
         PROBLEMS.append(f"{o.path}.par.{name} = {value!r}: {e}")
 
 
+def setp_any(o, names, value, label_hint=None):
+    """Set the first parameter that exists among `names`, else one whose label contains label_hint."""
+    for n in names:
+        p = getattr(o.par, n, None)
+        if p is not None:
+            try:
+                p.val = value
+                return n
+            except Exception:  # noqa: BLE001
+                pass
+    if label_hint:
+        for p in o.pars():
+            if label_hint.lower() in p.label.lower() and not p.isPulse:
+                try:
+                    p.val = value
+                    return p.name
+                except Exception:  # noqa: BLE001
+                    pass
+    PROBLEMS.append(f"{o.path}: none of {names} (label ~{label_hint!r}) could be set to {value!r}; "
+                    f"pars are: {', '.join(p.name for p in o.pars())}")
+    return None
+
+
 def make(parent, optype, name, x=0, y=0):
     o = parent.create(optype, name)
     o.nodeX, o.nodeY = x, y
@@ -93,7 +116,18 @@ def onPulse(par):
 def build():
     proj = op("/project1")  # noqa: F821
     old = proj.op("sl")
+    keep = {}
     if old is not None:
+        # keep what the user wired by hand: camera sources and panel settings
+        for name, par in (("pose_json", "dats"), ("pose_in0", "chops"), ("pose_in1", "chops")):
+            o = old.op(name)
+            if o is not None and getattr(o.par, par, None) is not None and o.par[par].eval():
+                keep[(name, par)] = o.par[par].eval()
+        pnl = old.op("panel")
+        if pnl is not None:
+            for pp in pnl.customPars:
+                if not pp.isPulse:
+                    keep[("panel", pp.name)] = pp.eval()
         old.destroy()
     sl = make(proj, baseCOMP, "sl", 0, 0)  # noqa: F821
     sl.comment = "still, life system. Rebuild with scripts/td/build_network.py"
@@ -118,7 +152,7 @@ def build():
     setp(oin, "callbacks", osc_cb)
     setp(oin, "maxlines", 10)        # we only need the callbacks; keep the log table tiny
     oout = make(sl, oscoutDAT, "oscout", -600, 100)  # noqa: F821
-    setp(oout, "netaddress", "127.0.0.1")
+    setp_any(oout, ["address", "netaddress", "ip", "host"], "127.0.0.1", label_hint="address")
     setp(oout, "port", 9001)
 
     # ---- text buffers ----
@@ -206,6 +240,9 @@ def build():
     out.inputConnectors[0].connect(comp)
     out.viewer = True
 
+    # ---- simple TD synth driven by /sl/out/audio/params (replace freely; Max/RNBO later) ----
+    build_synth(sl)
+
     # ---- control panel ----
     panel = make(sl, baseCOMP, "panel", 400, 300)  # noqa: F821
     pg = panel.appendCustomPage("Core")
@@ -251,12 +288,74 @@ def build():
     setp(pe, "valuechange", True)
     setp(pe, "onpulse", True)
 
+    # restore hand-wired settings from the previous build
+    for (name, par), val in keep.items():
+        o = sl.op(name)
+        if o is not None:
+            try:
+                o.par[par].val = val
+            except Exception as e:  # noqa: BLE001
+                PROBLEMS.append(f"restore {name}.{par}: {e}")
+    if keep:
+        print(f"[still, life] kept {len(keep)} setting(s) from the previous build")
+
     op("/project1/sl/td_main").module.on_start()  # noqa: F821
     print(f"[still, life] built /project1/sl from {ROOT}")
     if PROBLEMS:
         print(f"[still, life] {len(PROBLEMS)} parameter(s) could not be set; fix by hand or tell Claude:")
         for p in PROBLEMS:
             print("   ", p)
+
+
+def build_synth(sl):
+    """Two-voice drone: sine tone + filtered pulse, pitch/brightness/roughness/amp/pan from the core.
+    amp follows the energy the reservoir is fed, so silence and stillness are silent."""
+    def ch(name):
+        return f"op('sl_chans')['audio_params_{name}'].eval()"
+
+    X, Y = 1000, -700
+    base = f"(40 + 360 * {ch('pitch')})"
+    tone = make(sl, audiooscillatorCHOP, "synth_tone", X, Y)  # noqa: F821
+    setp(tone, "wavetype", "sine")
+    setp(tone, "frequency", base, expr=True)
+    setp(tone, "amp", f"1 - 0.7 * {ch('roughness')}", expr=True)
+
+    buzz = make(sl, audiooscillatorCHOP, "synth_buzz", X, Y - 150)  # noqa: F821
+    setp(buzz, "wavetype", "square")
+    setp(buzz, "frequency", f"{base} * (1.003 + 0.05 * {ch('roughness')})", expr=True)
+    setp(buzz, "amp", f"0.3 + 0.7 * {ch('roughness')}", expr=True)
+    filt = make(sl, audiofilterCHOP, "synth_filter", X + 200, Y - 150)  # noqa: F821
+    filt.inputConnectors[0].connect(buzz)
+    setp(filt, "filter", "lowpass")
+    try:
+        p = next(pp for pp in filt.pars() if "cutoff" in pp.name.lower() and "log" not in pp.name.lower())
+        p.expr = f"150 + 6000 * {ch('brightness')}"
+    except StopIteration:
+        PROBLEMS.append(f"{filt.path}: no linear cutoff parameter; pars are: {', '.join(pp.name for pp in filt.pars())}")
+
+    mix = make(sl, mathCHOP, "synth_mix", X + 400, Y - 75)  # noqa: F821
+    mix.inputConnectors[0].connect(tone)
+    mix.inputConnectors[1].connect(filt)
+    setp(mix, "chopop", "add")
+    setp(mix, "gain", f"0.25 * {ch('amp')}", expr=True)
+
+    sides = []
+    for i, (side, g) in enumerate((("l", f"(1 - {ch('pan')}) ** 0.5"), ("r", f"{ch('pan')} ** 0.5"))):
+        m = make(sl, mathCHOP, f"synth_{side}", X + 600, Y - 150 * i)  # noqa: F821
+        m.inputConnectors[0].connect(mix)
+        setp(m, "gain", g, expr=True)
+        r = make(sl, renameCHOP, f"synth_ren_{side}", X + 800, Y - 150 * i)  # noqa: F821
+        r.inputConnectors[0].connect(m)
+        setp(r, "renamefrom", "*")
+        setp(r, "renameto", side)
+        sides.append(r)
+    merge = make(sl, mergeCHOP, "synth_stereo", X + 1000, Y - 75)  # noqa: F821
+    for i, r in enumerate(sides):
+        merge.inputConnectors[i].connect(r)
+    out = make(sl, audiodeviceoutCHOP, "synth_out", X + 1200, Y - 75)  # noqa: F821
+    out.inputConnectors[0].connect(merge)
+    setp(out, "volume", 0.8)
+    out.comment = "Turn 'Active' off to mute. Synth params come from sl_chans (audio_params_*)."
 
 
 build()

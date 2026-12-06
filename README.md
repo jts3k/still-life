@@ -1,6 +1,6 @@
 # still, life: learning system
 
-Residency prototype for *still, life* (slowdanger, media design by Jesse Stiles).
+Residency prototype for *still, life* (slowdanger, media design by Jesse Stiles). Residency: Barnard Movement Lab, Dec 18–20 2026.
 Inputs (body, sound, speech) → one shared vector `z` → an echo state network that follows, anticipates and sometimes leads → outputs (wireframe bodies, audio parameters, text). See [HANDOFF.md](HANDOFF.md) for the design brief.
 
 ```
