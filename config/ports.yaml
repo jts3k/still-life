@@ -1,0 +1,8 @@
+# All processes talk OSC/UDP on localhost. Change hosts here to split across machines.
+host: 127.0.0.1
+
+core_in: 9001        # core_service listens: /sl/in/*, /sl/ctrl/*
+td_in: 9000          # TouchDesigner listens: /sl/out/*, /sl/core/*, /sl/meta/*, echoed /sl/in/* (meters)
+
+# Extra destinations that receive a copy of everything the core sends (Max/RNBO, a second machine, debugging).
+monitors: []         # e.g. [{host: 127.0.0.1, port: 9002}]

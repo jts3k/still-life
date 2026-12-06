@@ -1,0 +1,126 @@
+# still, life data contract.
+# Every stream describes itself; the core announces this at /sl/meta/<name> on startup and every few seconds.
+# Enforced by scripts/shared/schema.py. Ranges are nominal: values are clipped to them on arrival.
+
+control_rate: 60          # Hz. Core clock; all inputs are sample-and-hold at this rate.
+stale_after: 0.5          # seconds without a message before an input is treated as inactive (zeros).
+
+streams:
+  # ---------------- inputs ----------------
+  audio_feat:
+    address: /sl/in/audio/feat
+    dims: 11
+    range: [0, 1]
+    labels: [level, brightness, onset, mel0, mel1, mel2, mel3, mel4, mel5, mel6, mel7]
+    doc: Mic features. All zero in silence (brightness, onset and mels are gated by level).
+
+  pose_raw:
+    address: /sl/in/pose/raw
+    dims: 99
+    range: [-10, 10]
+    labels: landmarks33_xyz
+    doc: >
+      33 MediaPipe pose landmarks x,y,z as the tracker delivers them (image-normalized x,y; y down).
+      The core hip-centers, scale-normalizes (torso length = 1), flips y up and smooths them.
+      A second dancer uses /sl/in/pose/raw/1 (same layout); index 0 may omit the suffix.
+
+  speech_text:
+    address: /sl/in/speech/text
+    kind: text
+    doc: "args: [text:str, final:int]. Partial transcripts have final=0."
+
+  speech_embed:
+    address: /sl/in/speech/embed
+    dims: 8
+    range: [-1, 1]
+    labels: [e0, e1, e2, e3, e4, e5, e6, e7]
+    doc: Reduced sentence embedding of the last final phrase. Decays to zero after the phrase.
+
+  speech_rate:
+    address: /sl/in/speech/rate
+    dims: 1
+    range: [0, 1]
+    labels: [rate]
+    doc: Words per second / 4, decaying to zero in silence.
+
+  # ---------------- derived inside the core ----------------
+  pose_feat:
+    address: /sl/in/pose/feat
+    dims: 8
+    range: [0, 1]
+    labels: [qom, travel, sharpness, extension, height, spread, tilt, asymmetry]
+    doc: >
+      Computed by the core from pose_raw (scripts/shared/features_pose.py). qom, travel and sharpness
+      are zero at stillness; all are zero when nobody is tracked.
+
+  # ---------------- core outputs ----------------
+  z:
+    address: /sl/core/z
+    dims: 24
+    range: [-1, 1]
+    labels: latent_slots     # see latent: below
+  state:
+    address: /sl/core/state
+    dims: 3
+    range: [-1, 1]
+    labels: [pc0, pc1, pc2]
+    doc: Reservoir state PCA (for the residue drawing).
+  pose_live:
+    address: /sl/out/pose/live
+    dims: 99
+    range: [-3, 3]
+    labels: landmarks33_xyz
+    doc: Hip-centered, torso-scaled, y-up, smoothed live pose. Zeros when nobody is tracked.
+  pose_pred:
+    address: /sl/out/pose/pred
+    dims: 99
+    range: [-3, 3]
+    labels: landmarks33_xyz
+    doc: Predicted pose at the current horizon (the ghost). In free-run, the autonomous body.
+  pose_gen:
+    address: /sl/out/pose/gen
+    dims: 99
+    range: [-3, 3]
+    labels: landmarks33_xyz
+    doc: Generated / cross-modal pose (sound -> body).
+  audio_params:
+    address: /sl/out/audio/params
+    dims: 8
+    range: [0, 1]
+    labels: [amp, pitch, brightness, density, roughness, space, pan, grain]
+  text:
+    address: /sl/out/text
+    kind: text
+    doc: "args: [chunk:str]. Characters from the speaking reservoir."
+  pose_present:
+    address: /sl/out/pose/present
+    dims: 2
+    range: [0, 1]
+    labels: [dancer0, dancer1]
+    doc: 1 while each dancer is tracked. Use it to fade bodies in and out.
+  status:
+    address: /sl/core/status
+    kind: text
+    doc: "args: [json]. msg, source, model, recording, training, tick_ms, params. ~1 Hz and on change."
+
+# The shared vector z. Slots 0..13 are hand-designed descriptors (Stage A): each slot mixes
+# named features from any modality, so the first block is modality-agnostic by construction.
+# Slots 14..23 are pose principal components (scaled), filled once a pose PCA model is loaded.
+# Edit freely at the residency; retrain readouts after changing slot meanings.
+latent:
+  slots:
+    - {name: energy,     from: [audio_feat.level, pose_feat.qom, speech_rate.rate], mix: max}
+    - {name: sharpness,  from: [audio_feat.onset, pose_feat.sharpness],             mix: max}
+    - {name: expansion,  from: [audio_feat.brightness, pose_feat.extension],        mix: max}
+    - {name: travel,     from: [pose_feat.travel],                                  mix: max}
+    - {name: low,        from: [audio_feat.mel0, audio_feat.mel1],                  mix: mean}
+    - {name: lowmid,     from: [audio_feat.mel2, audio_feat.mel3],                  mix: mean}
+    - {name: highmid,    from: [audio_feat.mel4, audio_feat.mel5],                  mix: mean}
+    - {name: high,       from: [audio_feat.mel6, audio_feat.mel7],                  mix: mean}
+    - {name: height,     from: [pose_feat.height],                                  mix: max}
+    - {name: spread,     from: [pose_feat.spread],                                  mix: max}
+    - {name: tilt,       from: [pose_feat.tilt],                                    mix: max}
+    - {name: asymmetry,  from: [pose_feat.asymmetry],                               mix: max}
+    - {name: speech0,    from: [speech_embed.e0],                                   mix: max}
+    - {name: speech1,    from: [speech_embed.e1],                                   mix: max}
+  pose_pcs: 10

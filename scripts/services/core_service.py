@@ -1,0 +1,273 @@
+"""still, life core service: the hub between input adapters, the ESN core and TouchDesigner.
+
+    python scripts/services/core_service.py                 # live OSC inputs
+    python scripts/services/core_service.py --source sim    # no camera/mic needed
+    python scripts/services/core_service.py --source replay:last
+
+Listens on ports.core_in for /sl/in/* and /sl/ctrl/*; sends everything to ports.td_in (+ monitors).
+
+Control messages (/sl/ctrl/...):
+    horizon f | alpha f | rho f | leak f | input_gain f | noise f | gen_gain f | gen_smooth f | direct f
+    source s            live | sim | replay[:<session>]
+    record/start [s]    take name           record/stop
+    train [s]           session name or 'last' (default) -> trains in background, hot-swaps
+    model/load s        file in models/ (e.g. core.npz)
+    preset s            config/presets/<name>.yaml (params, plus optional source)
+    reset               clear reservoir state
+    status              force a status message
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np  # noqa: E402
+
+from shared import config  # noqa: E402
+from shared.engine import CoreModel, Engine, train  # noqa: E402
+from shared.osc import Receiver, Sender  # noqa: E402
+from shared.recorder import Recorder, load_session, resolve_session  # noqa: E402
+from shared.schema import Schema  # noqa: E402
+from shared.sources import LiveSource, ReplaySource, SimSource  # noqa: E402
+
+DEFAULT_MODEL = config.MODELS / "core.npz"
+FALLBACK_MODEL = config.MODELS / "core_sim.npz"
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+class CoreService:
+    def __init__(self, schema: Schema, sender: Sender, receiver: Receiver | None, model: CoreModel,
+                 model_name: str = "?", n_dancers: int = 2):
+        self.schema, self.tx, self.rx = schema, sender, receiver
+        self.n_dancers = n_dancers
+        self.engine = Engine(schema, model, n_dancers)
+        self.model_name = model_name
+        self.recorder = Recorder(schema.control_rate)
+        self.source = LiveSource(schema, receiver, n_dancers) if receiver else SimSource(schema)
+        self.training: threading.Thread | None = None
+        self.pending_model: tuple[CoreModel, str] | None = None
+        self.message = "started"
+        self.ticks = 0
+        self.tick_ms = 0.0
+        self.A = {s.name: s.address for s in schema.streams.values()}
+
+    # ---------------- control ----------------
+    def handle_ctrl(self, name: str, args: list):
+        arg = args[0] if args else None
+        try:
+            if name in self.engine.params:
+                self.engine.set_param(name, float(arg))
+                return
+            if name == "source":
+                self.set_source(str(arg or "live"))
+            elif name == "record/start":
+                self.recorder.start(str(arg or "take"), {"source": self.source.name,
+                                                         "params": dict(self.engine.params)})
+                self.say(f"recording {self.recorder.take}")
+            elif name == "record/stop":
+                p = self.recorder.stop()
+                self.say(f"saved {p.name}" if p else "not recording")
+            elif name == "train":
+                self.start_training(str(arg) if arg else "last")
+            elif name == "model/load":
+                p = config.MODELS / str(arg)
+                self.engine.set_model(CoreModel.load(p))
+                self.model_name = p.name
+                self.say(f"loaded {p.name}")
+            elif name == "preset":
+                self.load_preset(str(arg))
+            elif name == "reset":
+                self.engine.model.esn.reset()
+                self.say("reservoir reset")
+            elif name == "status":
+                self.send_status()
+            else:
+                self.say(f"unknown control {name}")
+        except Exception as e:                     # a bad control message must never stop the show
+            self.say(f"ctrl {name} failed: {e}")
+            traceback.print_exc()
+
+    def set_source(self, spec: str):
+        if spec == "live":
+            if self.rx is None:
+                raise RuntimeError("no OSC receiver")
+            self.source = LiveSource(self.schema, self.rx, self.n_dancers)
+        elif spec == "sim":
+            self.source = SimSource(self.schema)
+        elif spec.startswith("replay"):
+            _, _, which = spec.partition(":")
+            path = resolve_session(which or "last")
+            self.source = ReplaySource(self.schema, load_session(path), self.n_dancers)
+            spec = f"replay:{path.name}"
+        else:
+            raise ValueError(f"unknown source {spec}")
+        self.say(f"source {spec}")
+
+    def load_preset(self, name: str):
+        p = config.PRESETS / f"{name}.yaml"
+        d = config.load_yaml(p)
+        for k, v in (d.get("params") or {}).items():
+            self.engine.set_param(k, v)
+        if d.get("source"):
+            self.set_source(d["source"])
+        self.say(f"preset {name}")
+
+    def start_training(self, which: str):
+        if self.training and self.training.is_alive():
+            self.say("already training")
+            return
+        path = resolve_session(which)
+
+        def job():
+            try:
+                self.say(f"training on {path.name}...")
+                sess = load_session(path)
+                model = train(sess, self.schema, log=lambda m: log(m))
+                model.meta["session"] = path.name
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                model.save(config.MODELS / f"core_{stamp}.npz")
+                model.save(DEFAULT_MODEL)
+                self.pending_model = (model, DEFAULT_MODEL.name)
+                r2 = model.meta["holdout_r2"]
+                self.say(f"trained on {path.name} ({model.meta['train_seconds']}s) "
+                         f"pose@0.5s R2={r2.get('pose@0.5s', '?')} (hold {r2.get('pose@0.5s_hold', '?')})")
+            except Exception as e:
+                self.say(f"training failed: {e}")
+                traceback.print_exc()
+
+        self.training = threading.Thread(target=job, daemon=True)
+        self.training.start()
+
+    def say(self, msg: str):
+        self.message = msg
+        log(msg)
+        self.send_status()
+
+    def send_status(self):
+        st = {"msg": self.message, "source": self.source.name, "model": self.model_name,
+              "trained": bool(self.engine.model.meta.get("trained")),
+              "recording": self.recorder.active, "rec_seconds": round(self.recorder.seconds, 1),
+              "training": bool(self.training and self.training.is_alive()),
+              "tick_ms": round(self.tick_ms, 2), "params": self.engine.params}
+        self.tx.send("/sl/core/status", [json.dumps(st)])
+
+    # ---------------- tick ----------------
+    def tick(self):
+        if self.pending_model:
+            model, name = self.pending_model
+            self.pending_model = None
+            self.engine.set_model(model)
+            self.model_name = name
+        if self.rx:
+            for name, args in self.rx.drain(self.rx.ctrl):
+                self.handle_ctrl(name, args)
+            for stream, args, _ in self.rx.drain(self.rx.text):
+                self.recorder.add_text(stream, args)
+                if stream == "speech_text":
+                    self.tx.send(self.A["speech_text"], args)       # echo for TD display
+
+        vec, poses = self.source.read()
+        rec = dict(vec)
+        for i, p in enumerate(poses):
+            rec[f"pose_raw_{i}"] = p
+        self.recorder.tick(rec)
+
+        out = self.engine.tick({k: v for k, (v, _) in vec.items()}, poses)
+        self.send(out, vec)
+        self.ticks += 1
+
+    def send(self, out: dict, vec: dict):
+        A, tx = self.A, self.tx
+        for i, live in enumerate(out["pose_live"]):
+            tx.send(A["pose_live"] + (f"/{i}" if i else ""), live)
+        tx.send("/sl/out/pose/present", [int(p) for p in out["present"]])
+        if "pose_pred" in out:
+            tx.send(A["pose_pred"], out["pose_pred"])
+            tx.send(A["pose_gen"], out["pose_gen"])
+        tx.send(A["z"], out["z"])
+        tx.send(A["state"], out["state"])
+        tx.send(A["audio_params"], out["audio_params"])
+        tx.send(A["pose_feat"], out["pose_feat"])
+        for k in ("audio_feat", "speech_rate"):                     # echo inputs for meters
+            tx.send(A[k], vec[k][0])
+
+    def run(self, rate: float):
+        period = 1.0 / rate
+        next_t = time.perf_counter()
+        last_meta = last_status = 0.0
+        while True:
+            now = time.perf_counter()
+            if now < next_t:
+                time.sleep(min(next_t - now, 0.002))
+                continue
+            t0 = time.perf_counter()
+            try:
+                self.tick()
+            except Exception:
+                traceback.print_exc()
+            self.tick_ms = 0.95 * self.tick_ms + 0.05 * (time.perf_counter() - t0) * 1000
+            next_t += period
+            if time.perf_counter() - next_t > 0.25:                # fell far behind: resync, don't burst
+                next_t = time.perf_counter()
+            if now - last_meta > 3.0:
+                self.tx.announce(self.schema)
+                last_meta = now
+            if now - last_status > 1.0:
+                self.send_status()
+                last_status = now
+
+
+def load_default_model(schema: Schema, path: str | None):
+    for p in [Path(path)] if path else [DEFAULT_MODEL, FALLBACK_MODEL]:
+        if p.exists():
+            try:
+                return CoreModel.load(p), p.name
+            except Exception as e:
+                log(f"could not load {p}: {e}")
+    log("no trained model found; running untrained (run scripts/tools/train.py --sim to make one)")
+    return CoreModel.untrained(schema), "untrained"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--source", default="live", help="live | sim | replay[:session]")
+    ap.add_argument("--model", default=None)
+    ap.add_argument("--preset", default=None)
+    args = ap.parse_args()
+
+    schema = Schema()
+    ports = config.ports()
+    host = ports.get("host", "127.0.0.1")
+    dests = [(host, ports["td_in"])] + [(m["host"], m["port"]) for m in ports.get("monitors") or []]
+    tx = Sender(dests)
+    rx = Receiver(schema, host, ports["core_in"]).start()
+    model, name = load_default_model(schema, args.model)
+    svc = CoreService(schema, tx, rx, model, name)
+    if args.source != "live":
+        svc.set_source(args.source)
+    if args.preset:
+        svc.load_preset(args.preset)
+    log(f"core: listening {host}:{ports['core_in']} -> sending {dests} at {schema.control_rate:g} Hz, "
+        f"model {name}")
+    tx.announce(schema)
+    try:
+        svc.run(schema.control_rate)
+    except KeyboardInterrupt:
+        if svc.recorder.active:
+            p = svc.recorder.stop(block=True)
+            log(f"saved {p}")
+        rx.close()
+
+
+if __name__ == "__main__":
+    main()

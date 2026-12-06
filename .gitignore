@@ -1,0 +1,20 @@
+# recordings and scratch
+data/
+!data/.gitkeep
+*.tmp.npz
+models/core_2*.npz
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# TouchDesigner
+td/Backup/
+Backup/
+*.[0-9].toe
+*.[0-9][0-9].toe
+*.[0-9][0-9][0-9].toe
+*.dmp
+# os
+.DS_Store
+Thumbs.db

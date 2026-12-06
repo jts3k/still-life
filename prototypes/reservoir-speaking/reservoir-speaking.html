@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reservoir speaking</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a quiet lab instrument for a sculptural performance; few hues, fine detail.
+   IDEA: a seismograph/teleprinter: the reservoir prints speech onto a running paper tape.
+   PICTURE: the live tape of generated text, with the reservoir's neurons as a grid of cells beside it.
+   COLOUR and TYPE: galvanized steel grey ground, near-black ink, one signal red for disturbance; Archivo + IBM Plex Mono.
+   LAYOUT: tape large at top left, instrument column right (source, meters, reservoir); dynamics, then corpus below. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#e3e5e2,#121413);--panel:light-dark(#f4f5f3,#1b1e1c);--ink:light-dark(#141615,#e4e6e2);
+  --mute:light-dark(#5d635f,#9aa19c);--line:light-dark(#c6cac5,#2e3330);--sig:light-dark(#cf2f1b,#ff5c3f);--tape:light-dark(#fbfbf9,#171a18)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(30px,4.4vw,46px);line-height:1.05;margin:0;text-wrap:balance;letter-spacing:-.01em}
+h2{font-size:20px;font-weight:800;margin:0 0 10px}
+.lede{color:var(--mute);margin:8px 0 0;max-width:68ch}
+.top{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+.status{font:600 14px/1.3 "IBM Plex Mono",monospace;color:var(--mute)}
+.status b{color:var(--sig);font-weight:600}
+.main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;margin-top:20px}
+.tapebox{background:var(--tape);border:1px solid var(--line);border-radius:6px;display:flex;flex-direction:column;min-height:440px;max-height:72vh}
+.tapehead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--line)}
+.tape{flex:1;overflow-y:auto;padding:18px 20px 28px;font:400 clamp(17px,2vw,21px)/1.6 "IBM Plex Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;
+  background-image:repeating-linear-gradient(to bottom,transparent 0 calc(1.6em - 1px),var(--line) calc(1.6em - 1px) 1.6em);background-attachment:local;background-position:0 18px}
+.h1c{color:color-mix(in srgb,var(--ink) 60%,var(--sig))}.h2c{color:var(--sig)}.h3c{color:var(--sig);font-weight:600;text-transform:uppercase}
+.cursor{display:inline-block;width:.6em;height:1.1em;vertical-align:-.15em;background:var(--sig);animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.cursor{animation:none}}
+.col{display:flex;flex-direction:column;gap:18px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+button,.filebtn,select{font:600 15px Archivo,sans-serif;min-height:44px;padding:0 14px;border-radius:5px;border:1px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+button.on,button.primary{background:var(--ink);color:var(--bg)}
+button:focus-visible,.filebtn:focus-within,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--sig);outline-offset:2px}
+.filebtn{display:inline-flex;align-items:center;position:relative}
+.filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.small{font-size:14px;color:var(--mute);margin:8px 0 0}
+.note{font-size:14px;margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--sig);background:color-mix(in srgb,var(--sig) 8%,transparent)}
+.meter{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:8px;align-items:center;font-size:14px;margin-top:8px}
+.bar{height:12px;background:color-mix(in srgb,var(--ink) 10%,transparent);border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--ink)}
+.bar.sig i{background:var(--sig)}
+.pad{margin-top:12px;height:110px;border:1px dashed var(--mute);border-radius:6px;display:grid;place-items:center;color:var(--mute);font-size:14px;touch-action:none;user-select:none;-webkit-user-select:none;position:relative;overflow:hidden}
+.pad span{pointer-events:none;text-align:center;padding:0 10px}
+.fig{position:relative;aspect-ratio:1/1;width:100%;max-width:300px;margin:4px auto 0}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.sliders{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px 28px}
+label.sl{display:block;font-size:15px}
+label.sl .row{display:flex;justify-content:space-between;gap:8px}
+label.sl output{font:600 14px "IBM Plex Mono",monospace;color:var(--mute)}
+label.sl small{display:block;color:var(--mute);font-size:13px;line-height:1.35}
+input[type=range]{width:100%;height:32px;accent-color:var(--sig)}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;align-items:center}
+textarea{width:100%;min-height:180px;font:16px/1.5 "IBM Plex Mono",monospace;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--tape);color:var(--ink);resize:vertical}
+.corpusbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:10px}
+.prog{flex:1 1 160px;height:10px;background:color-mix(in srgb,var(--ink) 10%,transparent);border-radius:2px;overflow:hidden}
+.prog i{display:block;height:100%;width:0;background:var(--sig)}
+.chk{display:inline-flex;gap:8px;align-items:center;min-height:44px;font-size:15px}
+.chk input{width:20px;height:20px;accent-color:var(--sig)}
+details{margin-top:6px}summary{cursor:pointer;font-weight:600;min-height:32px}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}.tapebox{min-height:360px;max-height:60vh}}
+</style>
+</head>
+<body>
+<div class="band"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1>Reservoir speaking</h1>
+      <p class="lede">An echo state network learns a text letter by letter, then speaks it back. Sound disturbs the reservoir. Watch the speech dissolve, then re-form as the echo dies away.</p>
+    </div>
+    <div class="status" id="status">starting…</div>
+  </div>
+
+  <div class="main">
+    <section class="tapebox" aria-label="Generated text">
+      <div class="tapehead">
+        <div class="btns">
+          <button id="pause">Pause</button>
+          <button id="clear">Clear</button>
+          <button id="copy">Copy text</button>
+        </div>
+        <span class="small" style="margin:0">Red = written while disturbed</span>
+      </div>
+      <div class="tape" id="tape" aria-live="off"><span id="cur" class="cursor"></span></div>
+    </section>
+
+    <div class="col">
+      <section class="panel">
+        <h2>Sound in</h2>
+        <div class="btns">
+          <button id="mic">Use microphone</button>
+          <label class="filebtn">Load recording<input type="file" id="audiofile" accept="audio/*"></label>
+          <button id="stopsrc" hidden>Stop</button>
+        </div>
+        <p class="note" id="micnote" hidden></p>
+        <div class="meter"><span>Level</span><div class="bar sig"><i id="mLev"></i></div></div>
+        <div class="meter"><span>Brightness</span><div class="bar"><i id="mBri"></i></div></div>
+        <div class="meter"><span>Onsets</span><div class="bar"><i id="mFlx"></i></div></div>
+        <div class="pad" id="pad"><span>Gesture pad: press and drag to disturb by hand. Height sets brightness, speed sets onsets.</span></div>
+        <label class="sl" style="margin-top:12px"><span class="row">Input trim <output id="oTrim"></output></span><input type="range" id="trim" min="-20" max="30" step="1" value="6"><small>Raise this for quiet contact mics.</small></label>
+      </section>
+      <section class="panel">
+        <h2>Reservoir</h2>
+        <div class="fig"><canvas id="grid"></canvas></div>
+        <p class="small" id="resinfo"></p>
+      </section>
+    </div>
+  </div>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap panel">
+  <h2>Dynamics</h2>
+  <div class="presets"><span class="small" style="margin:0">Presets</span>
+    <button data-p="stage">Responsive (stage)</button>
+    <button data-p="echo">Echoing</button>
+    <button data-p="dream">Dreaming (gallery)</button>
+  </div>
+  <div class="sliders" id="sliders"></div>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap panel">
+  <h2>Source text</h2>
+  <p class="small" style="margin:0 0 10px">The text the reservoir learns from. Paste anything, or load a .txt file. Longer texts (5–50 pages) give richer, stranger speech; the first 12,000 characters are used.</p>
+  <textarea id="corpus" spellcheck="false"></textarea>
+  <div class="corpusbar">
+    <label class="filebtn">Load .txt<input type="file" id="txtfile" accept=".txt,text/plain"></label>
+    <label class="chk"><input type="checkbox" id="lower" checked> Lowercase</label>
+    <select id="size" aria-label="Reservoir size"><option value="200">200 neurons</option><option value="400" selected>400 neurons</option><option value="600">600 neurons</option></select>
+    <button class="primary" id="train">Train reservoir</button>
+    <div class="prog"><i id="prog"></i></div>
+  </div>
+  <p class="small" id="trainnote"></p>
+  <details><summary>How it works</summary>
+    <p class="small">A fixed, randomly wired network of neurons with feedback. Each letter is fed in, and the network's state carries a fading memory of the recent past. Only a linear readout is trained (ridge regression) to predict the next letter from that state. While speaking, each chosen letter is fed back in. Sound features (level, brightness, onsets) are injected through their own random weights, plus noise scaled by level, and loudness raises the sampling temperature. The reservoir was never trained with sound, so any sound pushes it off the paths it knows. Feedback and leak are applied live; changing them after training bends the speech too.</p>
+  </details>
+</div></div>
+
+<script>
+{
+// Echo state network character model — core (shared by the page and the Node test)
+function makeRng(seed){let s=seed>>>0||1;return()=>{s^=s<<13;s>>>=0;s^=s>>17;s^=s<<5;s>>>=0;return s/4294967296}}
+function gauss(r){let u=0,v=0;while(!u)u=r();v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
+
+function buildESN(text,N,seed){
+  const r=makeRng(seed||7);
+  const chars=[...new Set(text)].sort();const V=chars.length;const idx=new Map(chars.map((c,i)=>[c,i]));
+  const K=10; // incoming connections per neuron
+  const Wj=new Int32Array(N*K),Ww=new Float32Array(N*K);
+  for(let i=0;i<N;i++)for(let k=0;k<K;k++){Wj[i*K+k]=Math.floor(r()*N);Ww[i*K+k]=gauss(r)}
+  // normalise spectral radius to 1 by power iteration
+  let v=new Float32Array(N).map(()=>r()-.5),est=1;
+  for(let it=0;it<80;it++){const w=new Float32Array(N);for(let i=0;i<N;i++){let s=0;for(let k=0;k<K;k++)s+=Ww[i*K+k]*v[Wj[i*K+k]];w[i]=s}
+    let n=0;for(let i=0;i<N;i++)n+=w[i]*w[i];n=Math.sqrt(n)||1;est=n;for(let i=0;i<N;i++)v[i]=w[i]/n}
+  // average a few more iterations to smooth oscillation from complex eigenvalues
+  let acc=0;for(let it=0;it<20;it++){const w=new Float32Array(N);for(let i=0;i<N;i++){let s=0;for(let k=0;k<K;k++)s+=Ww[i*K+k]*v[Wj[i*K+k]];w[i]=s}
+    let n=0;for(let i=0;i<N;i++)n+=w[i]*w[i];n=Math.sqrt(n)||1;acc+=n;for(let i=0;i<N;i++)v[i]=w[i]/n}
+  est=acc/20;for(let i=0;i<N*K;i++)Ww[i]/=est;
+  const Win=new Float32Array(V*N).map(()=>(r()<.5?-1:1)*(0.3+0.7*r()));
+  const Wa=new Float32Array(3*N).map(()=>gauss(r));
+  const b=new Float32Array(N).map(()=>gauss(r)*0.2);
+  return{N,K,V,chars,idx,Wj,Ww,Win,Wa,b,F:N+V+1,Wout:null,x:new Float32Array(N)};
+}
+
+// one reservoir step. p = {rho, leak, inScale, audioGain}, a = [level, brightness, flux]
+function stepESN(m,c,a,p){
+  const{N,K,Wj,Ww,Win,Wa,b,x}=m;const nx=new Float32Array(N);
+  for(let i=0;i<N;i++){let s=0;for(let k=0;k<K;k++)s+=Ww[i*K+k]*x[Wj[i*K+k]];
+    let pre=p.rho*s+p.inScale*Win[c*N+i]+b[i];
+    if(a)pre+=p.audioGain*(Wa[i]*a[0]+Wa[N+i]*a[1]+Wa[2*N+i]*a[2]);
+    if(p.noise)pre+=p.noise*(Math.random()*2-1);
+    nx[i]=(1-p.leak)*x[i]+p.leak*Math.tanh(pre)}
+  m.x=nx;return nx;
+}
+
+// ridge regression readout, chunked so the page stays responsive
+async function trainESN(m,text,p,opts){
+  const{N,V,F,idx}=m;const ids=[...text].map(ch=>idx.get(ch));
+  const maxT=opts.maxT||12000;let seq=ids;while(seq.length<4000)seq=seq.concat(ids);seq=seq.slice(0,maxT+1);
+  const A=new Float64Array(F*F),B=new Float64Array(F*V);const wash=60;m.x=new Float32Array(N);
+  const phi=new Float64Array(F);const nz=new Int32Array(N+2);
+  for(let t=0;t<seq.length-1;t++){
+    const x=stepESN(m,seq[t],null,p);
+    if(t>=wash){
+      for(let i=0;i<N;i++){phi[i]=x[i];nz[i]=i}
+      const ci=N+seq[t];phi[ci]=1;nz[N]=ci;phi[F-1]=1;nz[N+1]=F-1;
+      for(let ai=0;ai<N+2;ai++){const a=nz[ai],pa=phi[a],row=a*F;for(let bi=0;bi<N+2;bi++){const bb=nz[bi];if(bb>=a)A[row+bb]+=pa*phi[bb]}}
+      const y=seq[t+1];for(let ai=0;ai<N+2;ai++){const a=nz[ai];B[a*V+y]+=phi[a]}
+      phi[ci]=0;
+    }
+    if(opts.onProgress&&t%300===0){opts.onProgress(t/(seq.length-1));await new Promise(r=>setTimeout(r,0))}
+  }
+  for(let a=0;a<F;a++)for(let bb=0;bb<a;bb++)A[a*F+bb]=A[bb*F+a];
+  const T=seq.length-1-wash;const lam=(opts.ridge||1e-4)*T;for(let a=0;a<F;a++)A[a*F+a]+=lam;
+  // Cholesky solve A W = B
+  const L=new Float64Array(F*F);
+  for(let i=0;i<F;i++){for(let j=0;j<=i;j++){let s=A[i*F+j];for(let k=0;k<j;k++)s-=L[i*F+k]*L[j*F+k];
+    L[i*F+j]=i===j?Math.sqrt(Math.max(s,1e-12)):s/L[j*F+j]}}
+  const W=new Float32Array(F*V);const y=new Float64Array(F);
+  for(let v=0;v<V;v++){for(let i=0;i<F;i++){let s=B[i*V+v];for(let k=0;k<i;k++)s-=L[i*F+k]*y[k];y[i]=s/L[i*F+i]}
+    for(let i=F-1;i>=0;i--){let s=y[i];for(let k=i+1;k<F;k++)s-=L[k*F+i]*y[k];y[i]=s/L[i*F+i]}
+    for(let i=0;i<F;i++)W[i*V+v]=y[i]}
+  m.Wout=W;m.lastChar=seq[seq.length-1];if(opts.onProgress)opts.onProgress(1);return m;
+}
+
+// readout + sampling. tau = temperature
+function readoutESN(m,c,out){const{N,V,F,Wout,x}=m;out.fill(0);
+  for(let i=0;i<N;i++){const xi=x[i],row=i*V;for(let v=0;v<V;v++)out[v]+=xi*Wout[row+v]}
+  const r1=(N+c)*V,r2=(F-1)*V;for(let v=0;v<V;v++)out[v]+=Wout[r1+v]+Wout[r2+v];return out}
+function sampleESN(y,tau,r){let mx=-1e9;for(const v of y)if(v>mx)mx=v;let s=0;const p=new Float64Array(y.length);
+  for(let i=0;i<y.length;i++){p[i]=Math.exp((y[i]-mx)/tau);s+=p[i]}let u=r()*s;for(let i=0;i<p.length;i++){u-=p[i];if(u<=0)return i}return p.length-1}
+
+
+
+
+const DEFAULT_TEXT=`still, life is a hybrid performance installation and sculptural exhibition that stages the body as a shifting sculptural instrument, fusing movement, embodied sound, and discarded industrial materials. Referencing M.C. Escher's Still Life with Mirror (1934), the work examines paradox, recursive perception, and the body's entanglement with decay, labor, power systems, and environment asserting that power is never neutral and always reflective of the observer. Through improvisational dance methodologies, bespoke sonic technologies, and durational physical enmeshments with found objects, discarded materials become sculptural partners that embody both systemic failure and the potential for emergence. Across cycles of activation and residue, the installation asks how eras of collapse generate new communal and individual mythologies, what remains unseen, and who determines the frame of meaning.`;
+
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem('rs_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('rs_'+k,JSON.stringify(v))}catch(e){}}};
+
+const SL=[
+ ['rho','Feedback (spectral radius)',0.5,1.4,0.01,0.95,'Below 1 echoes fade. Above 1 the reservoir sustains itself.'],
+ ['leak','Leak rate',0.05,1,0.01,0.6,'Low = slow, geological. High = nervous, quick.'],
+ ['temp','Temperature',0.02,0.3,0.005,0.05,'Randomness of letter choice at rest.'],
+ ['dist','Disturbance',0,1.5,0.01,0.5,'How hard sound pushes the reservoir.'],
+ ['chaos','Sound → chaos',0,0.4,0.01,0.12,'How much loudness raises the temperature.'],
+ ['rate','Speech rate',2,60,1,18,'Letters per second.'],
+ ['gate','Sound gating',0,1,0.01,0,'0 = always speaking. 1 = speaks only when it hears.']
+];
+const P={};
+const PRESETS={stage:{rho:0.88,leak:0.8,temp:0.04,dist:0.8,chaos:0.15,rate:20,gate:0.5},
+  echo:{rho:0.99,leak:0.5,temp:0.05,dist:0.5,chaos:0.1,rate:16,gate:0},
+  dream:{rho:1.18,leak:0.45,temp:0.08,dist:0.35,chaos:0.08,rate:9,gate:0}};
+const saved=store.get('settings',{});
+$('sliders').innerHTML=SL.map(([k,l,mn,mx,st,d,h])=>`<label class="sl"><span class="row">${l} <output id="o_${k}"></output></span><input type="range" id="s_${k}" min="${mn}" max="${mx}" step="${st}"><small>${h}</small></label>`).join('');
+function fmt(k,v){return k==='rate'?v+'/s':(+v).toFixed(2)}
+for(const [k,,,,,d] of SL){const el=$('s_'+k);el.value=saved[k]??d;P[k]=+el.value;$('o_'+k).textContent=fmt(k,P[k]);
+  el.addEventListener('input',()=>{P[k]=+el.value;$('o_'+k).textContent=fmt(k,P[k]);store.set('settings',P);updInfo()})}
+function applyPreset(n){const p=PRESETS[n];for(const k in p){$('s_'+k).value=p[k];P[k]=p[k];$('o_'+k).textContent=fmt(k,p[k])}store.set('settings',P);updInfo()}
+document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>applyPreset(b.dataset.p)));
+const trimEl=$('trim');trimEl.value=store.get('trim',6);const showTrim=()=>$('oTrim').textContent=(trimEl.value>0?'+':'')+trimEl.value+' dB';showTrim();
+trimEl.addEventListener('input',()=>{showTrim();store.set('trim',+trimEl.value)});
+
+/* ---------- model ---------- */
+let model=null,cur=0,trainedAt=null,training=false,paused=false;
+const rng=Math.random;
+function clean(t){t=t.replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/\s+/g,' ').trim();
+  if($('lower').checked)t=t.toLowerCase();return t}
+async function train(){
+  if(training)return;const raw=$('corpus').value;const text=clean(raw);
+  if(text.length<200){$('trainnote').textContent='Add more text: at least a paragraph (200+ characters).';return}
+  training=true;$('train').disabled=true;store.set('corpus',raw);
+  const N=+$('size').value;const maxT=N>=600?8000:12000;
+  setStatus('training…');
+  await new Promise(r=>setTimeout(r,20));
+  const m=buildESN(text,N,Date.now()%100000);
+  const p={rho:P.rho,leak:P.leak,inScale:1,audioGain:0};
+  const t0=performance.now();
+  await trainESN(m,text,p,{maxT,ridge:1e-4,onProgress:f=>{$('prog').style.width=(f*100).toFixed(1)+'%'}});
+  model=m;cur=m.lastChar;trainedAt={rho:P.rho,leak:P.leak,len:Math.min(text.length,maxT),secs:((performance.now()-t0)/1000).toFixed(1)};
+  m.yb=new Float32Array(m.V);
+  $('trainnote').textContent=`Learned ${m.V} distinct characters from ${trainedAt.len.toLocaleString()} characters of text in ${trainedAt.secs}s, at feedback ${trainedAt.rho.toFixed(2)} and leak ${trainedAt.leak.toFixed(2)}.`;
+  training=false;$('train').disabled=false;updInfo();setupGrid();
+}
+function updInfo(){if(!model)return;$('resinfo').textContent=`${model.N} neurons, ${model.K} random connections each. Bright red = positive activation, ink = negative.`+
+  (trainedAt&&(Math.abs(P.rho-trainedAt.rho)>.005||Math.abs(P.leak-trainedAt.leak)>.005)?' Running off its trained settings.':'')}
+
+/* ---------- audio ---------- */
+let ac=null,an=null,srcNode=null,stream=null,fileSrc=null,td=null,fd=null,prevMag=null;
+const feat={lev:0,bri:0,flx:0},pad={lev:0,bri:0,flx:0,down:false,x:0,y:0,t:0};
+function ensureCtx(){if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();an=ac.createAnalyser();an.fftSize=2048;an.smoothingTimeConstant=0;
+  td=new Float32Array(an.fftSize);fd=new Float32Array(an.frequencyBinCount);prevMag=new Float32Array(an.frequencyBinCount)}
+  if(ac.state==='suspended')ac.resume();}
+function stopSources(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  if(srcNode){try{srcNode.disconnect()}catch(e){}srcNode=null}if(fileSrc){try{fileSrc.stop()}catch(e){}fileSrc=null}
+  $('mic').classList.remove('on');$('stopsrc').hidden=true}
+$('mic').addEventListener('click',async()=>{
+  ensureCtx();stopSources();
+  try{if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('none');
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    srcNode=ac.createMediaStreamSource(stream);srcNode.connect(an);$('mic').classList.add('on');$('stopsrc').hidden=false;$('micnote').hidden=true;
+  }catch(e){const n=$('micnote');n.hidden=false;
+    n.textContent=inFrame?'The Claude viewer blocks the microphone. Download this page and open it directly in Chrome or Safari for live mic input. Here, load a recording or use the gesture pad.':
+      'The microphone was blocked or unavailable. Check browser permissions (pages must be opened from a file in Chrome, or over https). Meanwhile, load a recording or use the pad.'}
+});
+$('audiofile').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;ensureCtx();stopSources();
+  try{const buf=await ac.decodeAudioData(await f.arrayBuffer());fileSrc=ac.createBufferSource();fileSrc.buffer=buf;fileSrc.loop=true;
+    srcNode=fileSrc;fileSrc.connect(an);fileSrc.connect(ac.destination);fileSrc.start();$('stopsrc').hidden=false;$('micnote').hidden=true;
+  }catch(err){const n=$('micnote');n.hidden=false;n.textContent='Could not decode that file. Try a WAV or MP3.'}
+  e.target.value='';
+});
+$('stopsrc').addEventListener('click',stopSources);
+const inFrame=(()=>{try{return window.self!==window.top}catch(e){return true}})();
+
+function analyse(){
+  let lev=0,bri=0,flx=0;
+  if(an&&srcNode){an.getFloatTimeDomainData(td);let s=0;for(let i=0;i<td.length;i++)s+=td[i]*td[i];const rms=Math.sqrt(s/td.length);
+    const db=20*Math.log10(rms+1e-9)+(+trimEl.value);lev=Math.min(1,Math.max(0,(db+60)/54));
+    an.getFloatFrequencyData(fd);const hz=ac.sampleRate/an.fftSize;let num=0,den=0,fl=0;
+    for(let i=1;i<fd.length;i++){const m=Math.pow(10,fd[i]/20);num+=i*hz*m;den+=m;const d=m-prevMag[i];if(d>0)fl+=d;prevMag[i]=m}
+    bri=den>0?Math.min(1,num/den/6000):0;flx=den>0?Math.min(1,fl/den*1.5):0;bri*=Math.min(1,lev*3);flx*=Math.min(1,lev*3)}
+  // pad
+  if(!pad.down){pad.lev*=0.9;pad.flx*=0.85}
+  lev=Math.max(lev,pad.lev);bri=Math.max(bri,pad.bri*pad.lev);flx=Math.max(flx,pad.flx);
+  const env=(o,v)=>o+(v-o)*(v>o?0.5:0.07);
+  feat.lev=env(feat.lev,lev);feat.bri=env(feat.bri,bri);feat.flx=env(feat.flx,flx);
+}
+const padEl=$('pad');
+function padPos(e){const r=padEl.getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
+padEl.addEventListener('pointerdown',e=>{padEl.setPointerCapture(e.pointerId);pad.down=true;const[x,y]=padPos(e);pad.x=x;pad.y=y;pad.t=performance.now();pad.lev=0.85;pad.bri=1-y;pad.flx=1});
+padEl.addEventListener('pointermove',e=>{if(!pad.down)return;const[x,y]=padPos(e);const t=performance.now();const dt=Math.max(8,t-pad.t);
+  const sp=Math.hypot(x-pad.x,y-pad.y)/dt*1000;pad.flx=Math.min(1,pad.flx*0.6+sp*0.25);pad.lev=Math.min(1,0.6+sp*0.15);pad.bri=1-y;pad.x=x;pad.y=y;pad.t=t});
+['pointerup','pointercancel','pointerleave'].forEach(ev=>padEl.addEventListener(ev,()=>{pad.down=false}));
+
+/* ---------- output ---------- */
+const tape=$('tape'),curEl=$('cur');let lastSpan=null,lastBucket=-1,stick=true,spanCount=0;
+tape.addEventListener('scroll',()=>{stick=tape.scrollTop+tape.clientHeight>=tape.scrollHeight-30});
+function emit(ch,heat){const b=heat>0.55?3:heat>0.3?2:heat>0.12?1:0;
+  if(b!==lastBucket||!lastSpan){lastSpan=document.createElement('span');if(b)lastSpan.className='h'+b+'c';tape.insertBefore(lastSpan,curEl);lastBucket=b;spanCount++;
+    if(spanCount>700){tape.removeChild(tape.firstChild);spanCount--}}
+  lastSpan.textContent+=ch;
+  if(lastSpan.textContent.length>400&&b===0){lastSpan=null}
+}
+function genChar(){
+  const m=model;const lev=feat.lev;
+  readoutESN(m,cur,m.yb);cur=sampleESN(m.yb,P.temp+P.chaos*lev,rng);
+  const a=[feat.lev,feat.bri,feat.flx];
+  stepESN(m,cur,a,{rho:P.rho,leak:P.leak,inScale:1,audioGain:P.dist*0.4,noise:P.dist*0.8*lev});
+  emit(m.chars[cur],lev*Math.min(1,P.dist*2));
+}
+$('pause').addEventListener('click',()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause';$('pause').classList.toggle('on',paused)});
+$('clear').addEventListener('click',()=>{while(tape.firstChild!==curEl)tape.removeChild(tape.firstChild);lastSpan=null;spanCount=0});
+$('copy').addEventListener('click',async()=>{const t=tape.textContent;try{await navigator.clipboard.writeText(t);flash('copied')}catch(e){flash('copy blocked: select the text instead')}});
+let flashT=0,flashMsg='';function flash(s){flashMsg=s;flashT=performance.now()+1800}
+function setStatus(s){$('status').innerHTML=s}
+
+/* ---------- reservoir grid ---------- */
+const cv=$('grid'),cx=cv.getContext('2d');let cols=20;
+function setupGrid(){const r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1;cv.width=Math.max(1,r.width*d);cv.height=Math.max(1,r.height*d);if(model)cols=Math.ceil(Math.sqrt(model.N))}
+const gridRO=new ResizeObserver(setupGrid);gridRO.observe(cv);
+const probe=document.createElement('i');probe.style.display='none';document.body.appendChild(probe);
+function cssColor(v){probe.style.color='var('+v+')';return getComputedStyle(probe).color}
+function drawGrid(){if(!model)return;const sig=cssColor('--sig'),ink=cssColor('--ink');
+  const W=cv.width,H=cv.height,s=W/cols,g=Math.max(1,s*0.12);cx.clearRect(0,0,W,H);const x=model.x;
+  for(let i=0;i<model.N;i++){const v=x[i];const r=Math.floor(i/cols),c=i%cols;cx.globalAlpha=Math.min(1,0.06+Math.abs(v)*0.94);cx.fillStyle=v>0?sig:ink;cx.fillRect(c*s+g/2,r*s+g/2,s-g,s-g)}
+  cx.globalAlpha=1}
+
+/* ---------- loop ---------- */
+let acc=0,last=performance.now();
+function frame(now){const dt=Math.min(0.1,(now-last)/1000);last=now;analyse();
+  $('mLev').style.width=(feat.lev*100)+'%';$('mBri').style.width=(feat.bri*100)+'%';$('mFlx').style.width=(feat.flx*100)+'%';
+  if(model&&!paused&&!training){const cps=P.rate*((1-P.gate)+P.gate*Math.min(1,feat.lev*2.5));acc+=dt*cps;let n=0;while(acc>=1&&n<8){genChar();acc-=1;n++}if(acc>2)acc=2;
+    if(stick)tape.scrollTop=tape.scrollHeight}
+  drawGrid();
+  if(!training)setStatus(now<flashT?flashMsg:model?(paused?'paused':feat.lev>0.12?'<b>disturbed</b> · level '+feat.lev.toFixed(2):'speaking · at rest'):'');
+  requestAnimationFrame(frame)}
+
+$('train').addEventListener('click',train);
+$('txtfile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;$('corpus').value=await f.text();e.target.value='';train()});
+$('corpus').value=store.get('corpus',DEFAULT_TEXT);
+requestAnimationFrame(frame);
+train();
+}
+</script>
+</body>
+</html>
