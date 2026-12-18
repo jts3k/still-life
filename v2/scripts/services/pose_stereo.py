@@ -21,7 +21,8 @@ OSC out (all floats, one value each, so a TD OSC In CHOP gets plain channels):
     /af/err          mean epipolar error of the torso (px): low = the two views agree
     /af/fps          frames processed per second
     /bodies          (to --bodies-port) 161 floats for TD's stick figures: live 0, ghost 0, live 1,
-                     ghost 1, each 13 x [x, y, visibility] + how sure (0 = not there); then a counter.
+                     ghost 1, each 13 x [x, y, visibility] + how sure (0 = not there); then a counter,
+                     plus 0.5 when the body to follow is the second (kept until that body is gone).
                      The ghost is where that body may be --horizon seconds from now (sl2/predict.py)
     /af/j0, /af/j1   33 x [x, y, z_m, vis] for each person (an OSC In DAT is better for these)
 
@@ -193,6 +194,7 @@ class Bodies:
         self.osc = SimpleUDPClient(host, port)
         self.figs = [None] * people        # (time, 80 floats)
         self.count = 0
+        self.main = 0                      # the body to follow: stays the same until it is gone
         if ctrl_port:
             d = Dispatcher()
             d.map("/horizon", self._horizon)
@@ -212,11 +214,14 @@ class Bodies:
     def send(self, now):
         self.predictor.set_horizon(self.want)
         self.count = (self.count + 1) % 1000
-        out = []
+        out, here = [], []
         for k in range(2):
             f = self.figs[k] if k < len(self.figs) else None
-            out += f[1] if f and now - f[0] < self.HOLD else [0.0] * 80
-        self.osc.send_message("/bodies", [float(v) for v in out + [self.count]])
+            here.append(bool(f and now - f[0] < self.HOLD))
+            out += f[1] if here[k] else [0.0] * 80
+        if not here[self.main] and here[1 - self.main]:
+            self.main = 1 - self.main
+        self.osc.send_message("/bodies", [float(v) for v in out + [self.count + 0.5 * self.main]])
 
     def status(self):
         p = self.predictor

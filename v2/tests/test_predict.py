@@ -69,3 +69,23 @@ def test_memory_stays_bounded(monkeypatch):
     p = run(2.0, 8.0, 70)
     assert p.tracks[0].n <= 300 and p.tracks[0].dropped > 0
     assert p.skill(0) > 0.5
+
+
+def test_followed_body_is_kept_until_gone():
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts", "services"))
+    import pose_stereo as ps
+    b, sent = ps.Bodies(2, 5.0, "127.0.0.1", 9199, 0), []
+    b.osc.send_message = lambda _a, v: sent.append(v)
+    body = (0.0, [1.0] * 80)
+
+    def second(t, *here):
+        b.figs = [(t, body[1]) if h else None for h in here]
+        b.send(t)
+        assert len(sent[-1]) == 161
+        return sent[-1][160] % 1 > 0.25
+    assert not second(0, True, False)
+    assert not second(1, True, True)
+    assert second(2, False, True)
+    assert second(3, True, True)          # the first one is back: no jump
+    assert second(4, False, False)
+    assert not second(5, True, False)

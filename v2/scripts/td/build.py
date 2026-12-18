@@ -657,10 +657,180 @@ def build_bodies():
     return c
 
 
+# --- step 7: material (the predicted body made of whatever you type, by StreamDiffusionTD) ------
+
+SDTD = "/project1/StreamDiffusionTD"
+
+
+def get_sdtd():
+    """Dotsimulate's StreamDiffusionTD: the one in the project, else loaded from where it is installed.
+
+    Never replaced by a rebuild. A fresh one is set up for the engine that is already built here
+    (sd-turbo, 512x512, TensorRT, image to image).
+    """
+    import json
+    sd = op(SDTD)  # noqa: F821
+    if sd is not None:
+        return sd
+    tools = os.path.join(os.environ.get("APPDATA", ""), "dotsimulate_TD_Tools")
+    try:
+        with open(os.path.join(tools, "streamdiffusiontd_toxes.json"), encoding="utf-8") as f:
+            local = json.load(f)["branches"]["Local"]
+        with open(os.path.join(tools, "streamdiffusion_config.json"), encoding="utf-8") as f:
+            folder = json.load(f)["base_folder"]       # read first: a fresh component overwrites it
+        sd = op("/project1").loadTox(local["versions"][local["latest"]]["tox_path"])  # noqa: F821
+    except Exception as e:  # noqa: BLE001
+        PROBLEMS.append(f"StreamDiffusionTD not found ({e}). Drop it into /project1, name it StreamDiffusionTD, "
+                        "and build 'material' again.")
+        return None
+    sd.name = "StreamDiffusionTD"
+    sd.nodeX, sd.nodeY = 600, -600
+    for name, v in (("Basefolder", folder), ("Backend", "local"), ("Modelid", "stabilityai/sd-turbo"),
+                    ("Acceleration", "tensorrt"), ("Width", 512), ("Height", 512), ("Usecontrolnet", False),
+                    ("Tindexblock0step", 20)):
+        setp(sd, name, v)
+    return sd
+
+
+def build_material():
+    """bodies' numbers -> solid shaded body in a square -> StreamDiffusionTD -> back into the picture.
+
+    Project MATERIAL_OUT: background, then the generated figure, then the stick figures.
+    """
+    c, keep = fresh_comp("material", 600, -300)
+    c.comment = "Step 7: the predicted body made of the Prompt. Start the stream first. Project MATERIAL_OUT."
+    pg = c.appendCustomPage("Material")
+
+    def knob(name, label, default, hi, lo=0.0):
+        p = pg.appendFloat(name, label=label)[0]
+        p.min, p.clampMin = lo, True
+        p.normMin, p.normMax, p.default, p.val = lo, hi, default, default
+
+    def text(name, label, default):
+        p = pg.appendStr(name, label=label)[0]
+        p.default = p.val = default
+
+    text("Prompt", "Made of", "colorful ethernet cables")
+    text("Before", "Text before", "a dense tangle of")
+    text("After", "Text after", "macro photo, black background")
+    pg.appendPulse("Start", label="Start stream")
+    pg.appendPulse("Stop", label="Stop stream")
+    knob("Change", "How much to change (0-1)", 0.6, 1)
+    # auto: the tracker's slot 1 can be empty while somebody is in slot 2
+    wh = pg.appendMenu("Follow", label="Person")[0]
+    wh.menuNames, wh.menuLabels = ["-1", "0", "1"], ["Auto (whoever is there)", "Only 1", "Only 2"]
+    when = pg.appendMenu("Body", label="Which body")[0]
+    when.menuNames, when.menuLabels = ["ghost", "live"], ["Predicted", "Now"]
+    fr = pg.appendMenu("Framing", label="Framing (applies at Start)")[0]
+    fr.menuNames, fr.menuLabels = ["whole", "close"], ["Whole picture (exact place)", "Close up (more detail)"]
+    knob("Opacity", "Opacity", 1.0, 1)
+    knob("Sticks", "Stick figures opacity", 1.0, 1)
+    knob("Thickness", "Limb thickness", 1.0, 2, 0.2)
+    knob("Strands", "Strands in the guide", 0.6, 1)
+    knob("Colour", "Colour in the guide", 0.7, 1)
+    knob("Spill", "Stray from the body", 0.25, 1)
+    knob("Dark", "Remove darkness below", 0.08, 0.5)
+    # measured: 0.15 s close up, 0.2 s whole picture, with the GPU busy
+    de = pg.appendFloat("Lag", label="Picture delay (s)")[0]
+    de.min, de.max, de.clampMin, de.clampMax, de.normMin, de.normMax, de.default, de.val = 0, 0.5, True, True, 0, 0.5, 0.2, 0.2
+    restore(c, keep)
+    P = "parent().par."
+
+    # what to draw
+    num = make(c, selectTOP, "numbers", 0, 0, comment="bodies' numbers: where every joint is")  # noqa: F821
+    setp(num, "top", "../bodies/numbers")
+    aspect = ("op('background').width / max(op('background').height, 1)"
+              " if int(op('../refocus').par.Rotate.eval()) in (0, 180) else "
+              "op('background').height / max(op('background').width, 1)",
+              f"int({P}Follow.eval())", f"1 if {P}Body == 'live' else 0", f"1 if {P}Framing == 'whole' else 0")
+    guide = glsl_top(c, "guide", glsl_dat(c, "ghost_guide", 200, 150), [num], 200, 0, {
+        "uAspect": aspect, "uBody": (f"{P}Thickness", f"{P}Strands", "absTime.seconds % 10000", f"{P}Colour")},
+        size=(512, 512), comment="the body StreamDiffusion is asked to turn into the prompt")
+    for par, name in (("resolutionw", "Width"), ("resolutionh", "Height")):
+        setp(guide, par, f"op('../StreamDiffusionTD').par.{name} if op('../StreamDiffusionTD') else 512", expr=True)
+    gout = make(c, nullTOP, "guide_out", 400, 0)  # noqa: F821
+    gout.inputConnectors[0].connect(guide)
+    gout.viewer = True
+    to_sd = make(c, outTOP, "to_sd", 600, 0, comment="wired to StreamDiffusionTD")  # noqa: F821
+    to_sd.inputConnectors[0].connect(gout)
+
+    # StreamDiffusion
+    sd = get_sdtd()
+    made = make(c, selectTOP, "generated", 0, -300, comment="what StreamDiffusion made of it")  # noqa: F821
+    if sd is not None:
+        sd.inputConnectors[0].connect(next(k for k in c.outputConnectors if k.outOP.name == "to_sd"))
+        setp(made, "top", "../StreamDiffusionTD/out1")
+        M = "op('/project1/material').par."
+        setp(sd, "Promptdict0concept", f"' '.join(x for x in ({M}Before.eval() + ' ' + {M}Prompt.eval()).split())"
+                                       f" + (', ' + {M}After.eval() if {M}After.eval() else '')", expr=True)
+        # its schedule counts 1-49, high = change little
+        setp(sd, "Tindexblock0step", f"int(max(1, min(49, round(50 * (1 - {M}Change)))))", expr=True)
+    pe = make(c, parameterexecuteDAT, "buttons", 0, 300)  # noqa: F821
+    pe.text = ("# generated by v2/scripts/td/build.py\n"
+               "def onPulse(par):\n"
+               "    sd = op('../StreamDiffusionTD')\n"
+               "    if par.name == 'Start' and not sd.par.Serveractive:\n"
+               "        whole = par.owner.par.Framing == 'whole'\n"
+               "        sd.par.Width, sd.par.Height = (896, 512) if whole else (512, 512)\n"
+               "    name = {'Start': 'Startstream', 'Stop': 'Stopstream'}[par.name]\n"
+               "    run(f'op({sd.path!r}).par.{name}.pulse()', delayFrames=10)      # after the new size has settled\n")
+    setp(pe, "op", c)
+    setp(pe, "pars", "Start Stop")
+    setp(pe, "custom", True)
+    setp(pe, "builtin", False)
+    setp(pe, "valuechange", False)
+    setp(pe, "onpulse", True)
+
+    # back into the picture. The generated frame is some frames old, so place it where the body was then
+    old = []
+    for i, (name, o) in enumerate((("numbers", num), ("guide", gout))):
+        k = make(c, cacheTOP, f"{name}_then", 200 + 200 * i, -450)  # noqa: F821
+        k.inputConnectors[0].connect(o)
+        setp(k, "cachesize", 32)
+        setp(k, "outputindex", f"-min(31, round({P}Lag * me.time.rate))", expr=True)
+        old.append(k)
+    back = make(c, selectTOP, "background", 600, 200)  # noqa: F821
+    setp(back, "top", "op('../bodies').par.Background", expr=True)
+    sticks = make(c, selectTOP, "sticks", 1000, 350)  # noqa: F821
+    setp(sticks, "top", "../bodies/overlay_out")
+    place = glsl_top(c, "place", glsl_dat(c, "ghost_place", 600, -450), [old[0], made, old[1]], 600, -300, {
+        "uAspect": aspect, "uKey": (f"{P}Opacity", f"{P}Dark", f"{P}Spill",
+                                    "op('../bodies/signal')[0] if op('../bodies/signal').numChans else 0")},
+        size=(1152, 648), comment="cut out and put where the body is")
+    setp(place, "resolutionw", "op('../bodies/draw').width", expr=True)
+    setp(place, "resolutionh", "op('../bodies/draw').height", expr=True)
+    R = "int(op('../refocus').par.Rotate.eval())"
+    rot = make(c, flipTOP, "rot", 800, -300, comment="follows refocus's Rotate")  # noqa: F821
+    rot.inputConnectors[0].connect(place)
+    setp_any(rot, ["flop"], f"1 if {R} in (90, 270) else 0", expr=True)
+    setp_any(rot, ["flipx"], f"1 if {R} in (90, 180) else 0", expr=True)
+    setp_any(rot, ["flipy"], f"1 if {R} in (180, 270) else 0", expr=True)
+
+    def over(name, top, under, x):
+        o = make(c, overTOP, name, x, 100)  # noqa: F821
+        o.inputConnectors[0].connect(top)
+        o.inputConnectors[1].connect(under)
+        setp(o, "outputresolution", "custom")
+        setp(o, "resolutionw", "me.inputs[0].width", expr=True)
+        setp(o, "resolutionh", "me.inputs[0].height", expr=True)
+        return o
+
+    dim = make(c, levelTOP, "sticks_level", 1100, 250)  # noqa: F821
+    dim.inputConnectors[0].connect(sticks)
+    setp(dim, "opacity", f"{P}Sticks", expr=True)
+    out = make(c, nullTOP, "MATERIAL_OUT", 1400, 100, comment="project this")  # noqa: F821
+    out.inputConnectors[0].connect(over("over_sticks", dim, over("over_back", rot, back, 1000), 1200))
+    out.viewer = True
+    o = make(c, outTOP, "out", 1600, 100)  # noqa: F821
+    o.inputConnectors[0].connect(out)
+    setp(c, "opviewer", "./out")
+    return c
+
+
 # --- run ------------------------------------------------------------------------------------
 
 STREAMS = ("quad",)          # FourEyes NDI senders the build makes sure are on
-STEPS = [build_foureyes, build_refocus, build_autofocus, build_tracker, build_depth, build_bodies]
+STEPS = [build_foureyes, build_refocus, build_autofocus, build_tracker, build_depth, build_bodies, build_material]
 
 if globals().get("ONLY"):
     STEPS = [s for s in STEPS if s.__name__[len("build_"):] in ONLY]  # noqa: F821

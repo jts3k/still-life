@@ -175,3 +175,36 @@ stands now. So it needs to watch for a while first (until then it lets the curre
 good at phrases that come back, and it guesses at anything new. The tracker's *Status* line shows
 `vs standing still`: +100% = always right, 0% = no better than assuming the body stays put. The memory is lost when
 the tracker stops.
+
+### 7. Material (`/project1/material` + `/project1/StreamDiffusionTD`)
+
+The predicted body made of whatever you type: `ethernet cables`, `cracked ice`, `red roses`. Uses Dotsimulate's
+StreamDiffusionTD (0.3.1, already installed on this machine) with its sd-turbo 512x512 TensorRT engine. Needs step 6.
+
+```
+exec(open(project.folder + '/../scripts/td/build.py').read(), {**globals(), 'ONLY': ['material']})
+```
+
+Press *Start stream* (about a minute to load), run the tracker, and project `MATERIAL_OUT`. The build loads
+StreamDiffusionTD into the project if it is not there, and never replaces it afterwards. On a machine without it,
+drop the .tox into /project1 by hand, name it `StreamDiffusionTD` and build again.
+
+| Node | What to look at |
+|---|---|
+| `guide_out` | the body as a solid shape with coloured strands: what StreamDiffusion is given |
+| `generated` | what it made of it |
+| `place` | cut off its black background and put where the body was when the picture was asked for |
+
+| Knob | What it does |
+|---|---|
+| *Made of* | the material. Works live. Do not write "person" or "body": the shape already says that, and the words turn it into anatomy |
+| *Text before / after* | wrapped around it: "a dense tangle of ... , macro photo, black background" |
+| *How much to change* | low = the guide shows through, high = more like the text, less like the body. 0.5-0.7 is good |
+| *Strands*, *Colour* | what the generator gets to work with. Lower *Colour* for pale or single-coloured things |
+| *Which body* | predicted, or the live one |
+| *Stray from the body* | how far loose ends may stick out |
+| *Framing* | *Whole picture*: StreamDiffusion gets the full frame (896x512), so the body keeps its place and size by itself. *Close up*: only a square around the body (512x512), sharper and faster, then scaled back into place. Stop and start the stream after changing it |
+| *Picture delay* | seconds between asking for a picture and getting it (about 0.2). It hardly matters for whole picture; if it is off, close up puts it in the wrong place at the wrong size |
+| *Stick figures opacity* | 0 hides the lines |
+
+One body at a time. *Person* on Auto stays with one body until it is gone, then takes the other.
