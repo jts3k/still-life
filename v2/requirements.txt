@@ -1,0 +1,6 @@
+mediapipe
+ndi-python
+python-osc
+opencv-python
+numpy
+pytest

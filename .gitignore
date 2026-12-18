@@ -20,3 +20,5 @@ Backup/
 Thumbs.db
 # media (large; back up elsewhere)
 videos/
+# v2 pose models (downloaded, see v2/README.md)
+v2/models/*.task
