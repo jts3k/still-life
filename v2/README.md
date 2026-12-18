@@ -71,7 +71,7 @@ one process and not two copies of the TD plugin.
 v2\.venv\Scripts\python v2\scripts\services\pose_stereo.py --show
 ```
 
-Then turn on **Auto** on `/project1/refocus`.
+(or press *Start* on `/project1/tracker`, step 4). Then turn on **Auto** on `/project1/refocus`.
 
 | Knob / channel | What it does |
 |---|---|
@@ -88,3 +88,25 @@ Setup (Python 3.11, because Windows Firewall already allows it and blocks NDI di
 `py -3.11 -m venv v2/.venv`, then `pip install -r v2/requirements.txt` in it. Models go in `v2/models/`, from
 `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task`
 (and `heavy`).
+
+### 4. Tracker (`/project1/tracker`)
+
+Starts `pose_stereo.py` from TD, in `v2/.venv`, because TD's own Python has no MediaPipe. It quits when
+TD does. Changes to the settings apply when you press *Start / restart*.
+
+| Knob | What it does |
+|---|---|
+| *Start / restart*, *Stop* | run the tracker. *Status* shows its newest line; the full log is `v2/logs/pose_stereo.log` |
+| *Show camera window* | both views with the skeletons drawn on |
+| *Model* | Full is faster, Heavy is steadier |
+| *Send skeletons*, *host*, *port* | where the skeletons go. 127.0.0.1:9999 is the Regressor's default; set the host for Live on another computer |
+
+Skeleton messages, always 99 floats, grouped by axis (33 x, 33 y, 33 z), matching the poses stored in the Regressor:
+
+| Address | Contents |
+|---|---|
+| `/pose/1`, `/pose/2` | centred on the hips: body shape, wherever the dancer stands |
+| `/pose/raw/1`, `/pose/raw/2` | uncentred: x, y are 0..1 across the TL view, so position counts too |
+
+Type the address into the Regressor. Person 1 here is `z0` / *Person 0* in autofocus. z is
+MediaPipe's estimate, not metres. While a body is not seen nothing is sent, so the Regressor holds.

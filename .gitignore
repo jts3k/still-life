@@ -22,3 +22,5 @@ Thumbs.db
 videos/
 # v2 pose models (downloaded, see v2/README.md)
 v2/models/*.task
+# tracker output when started from TD
+v2/logs/

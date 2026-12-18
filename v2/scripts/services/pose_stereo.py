@@ -8,6 +8,7 @@ two views is pure parallax, giving distance.
     ... --show                       # debug window: both views, skeletons, distances
     ... --model heavy                # slower, steadier landmarks
     ... --files "data/quad/*.jpg"    # run on saved quad frames instead of NDI
+    ... --skel-host 192.168.1.20 --skel-port 9999    # skeletons to another computer (port 0 = off)
     ... --save data/quad --save-every 30   # save some quad frames for later tests
 
 OSC out (all floats, one value each, so a TD OSC In CHOP gets plain channels):
@@ -20,11 +21,19 @@ OSC out (all floats, one value each, so a TD OSC In CHOP gets plain channels):
     /af/err          mean epipolar error of the torso (px): low = the two views agree
     /af/fps          frames processed per second
     /af/j0, /af/j1   33 x [x, y, z_m, vis] for each person (an OSC In DAT is better for these)
+
+Skeletons also go to --skel-host:--skel-port (default 127.0.0.1:9999, the Regressor's port) as
+/pose/1, /pose/2 and /pose/raw/1, /pose/raw/2. See sl2/skeleton.py for the layout. They need only
+the TL view, so they keep coming when the distance cannot be measured.
+
+Only one copy runs per OSC port. TD's tracker component starts this with --parent-pid, so it quits with TD.
 """
 import argparse
 import glob
 import os
+import socket
 import sys
+import threading
 import time
 
 import cv2
@@ -33,7 +42,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 V2 = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(V2, "scripts"))
-from sl2 import rig, stereo_pose as sp  # noqa: E402
+from sl2 import rig, skeleton, stereo_pose as sp  # noqa: E402
 
 import mediapipe as mp  # noqa: E402
 from mediapipe.tasks.python import BaseOptions, vision  # noqa: E402
@@ -137,6 +146,34 @@ def draw(img, lm, col):
         cv2.circle(img, pts[j], 3, col, -1, cv2.LINE_AA)
 
 
+# ---------------------------------------------------------------- process housekeeping
+
+def only_copy(port):
+    """Hold a local TCP port for as long as we run, so a second copy for the same OSC port refuses to start."""
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 30000 + port % 30000))
+    except OSError:
+        sys.exit(f"another pose_stereo.py is already sending to port {port}; close it first")
+    return s
+
+
+def exit_with(pid):
+    """End this process when process `pid` (TouchDesigner) ends. Windows only."""
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    h = k.OpenProcess(0x00100000, False, pid)          # SYNCHRONIZE
+    if not h:
+        sys.exit(f"parent process {pid} is not running")
+
+    def wait():
+        k.WaitForSingleObject(h, 0xFFFFFFFF)
+        os._exit(0)
+    threading.Thread(target=wait, daemon=True).start()
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -145,19 +182,27 @@ def main():
     ap.add_argument("--port", type=int, default=9010)
     ap.add_argument("--model", default="full", choices=["lite", "full", "heavy"])
     ap.add_argument("--people", type=int, default=2)
+    ap.add_argument("--skel-host", default="127.0.0.1")
+    ap.add_argument("--skel-port", type=int, default=9999, help="0 = do not send skeletons")
+    ap.add_argument("--parent-pid", type=int, default=0, help="quit when this process does")
     ap.add_argument("--show", action="store_true")
     ap.add_argument("--files")
     ap.add_argument("--save")
     ap.add_argument("--save-every", type=int, default=30)
     a = ap.parse_args()
 
+    lock = only_copy(a.port)  # noqa: F841  (held until exit)
+    if a.parent_pid:
+        exit_with(a.parent_pid)
     src = FileSource(a.files) if a.files else NDISource()
     lmk = {c: landmarker(a.model, a.people) for c in PAIR}     # one per view: VIDEO mode tracks over time
     osc = SimpleUDPClient(a.host, a.port)
+    skel = SimpleUDPClient(a.skel_host, a.skel_port) if a.skel_port else None
     slots = sp.Slots(a.people)
     if a.save:
         os.makedirs(a.save, exist_ok=True)
-    print(f"pair {PAIR}, offset {OFF.round(2)} px*m, model {a.model}, OSC -> {a.host}:{a.port}")
+    print(f"pair {PAIR}, offset {OFF.round(2)} px*m, model {a.model}, OSC -> {a.host}:{a.port}, "
+          f"skeletons -> {f'{a.skel_host}:{a.skel_port}' if skel else 'off'}")
 
     t0 = time.time()
     zs, xs = [2.0] * a.people, [0.5] * a.people      # held when a body is lost
@@ -173,7 +218,15 @@ def main():
         if a.save and n_frames % a.save_every == 0:
             cv2.imwrite(os.path.join(a.save, f"quad_{int(now * 1000)}.jpg"), quad)
 
-        found = []          # (centre_x, centre_y, z, err, landmarks_with_z)
+        # person slots follow the bodies in TL, so /pose/1 and z0 are always the same dancer
+        slot_of = slots.assign([tuple(A[list(sp.TORSO), :2].mean(0)) for A in people[PAIR[0]]], now)
+        if skel:
+            for A, k in zip(people[PAIR[0]], slot_of):
+                if k is not None:
+                    for addr, vals in skeleton.messages(k, A):
+                        skel.send_message(addr, vals)
+
+        found, ids = [], []   # (centre_x, centre_y, z, err, landmarks_with_z, BL landmarks), slot
         for ia, ib in sp.match(people[PAIR[0]], people[PAIR[1]], OFF, TILE):
             A, B = people[PAIR[0]][ia], people[PAIR[1]][ib]
             w, err = sp.joint_depths(A, B, OFF, TILE)
@@ -184,8 +237,8 @@ def main():
             j = np.column_stack([A[:, :2], zj, np.minimum(A[:, 3], B[:, 3])])
             c = A[list(sp.TORSO), :2].mean(0)
             found.append((c[0], c[1], z, float(err[list(sp.TORSO)].mean()), j, B))
+            ids.append(slot_of[ia])
 
-        ids = slots.assign([(f[0], f[1]) for f in found], now)
         seen_now = [0.0] * a.people
         for f, k in zip(found, ids):
             if k is None:
