@@ -1,5 +1,13 @@
 """Buttons of /project1/tracker (called from its generated Parameter Execute DAT)."""
-from sl2 import launcher
+import os
+import sys
+
+# build.py also adds this path, but only for the session it runs in; a reopened .toe needs it here.
+_scripts = os.path.abspath(os.path.join(project.folder, "..", "scripts"))  # noqa: F821
+if _scripts not in sys.path:
+    sys.path.insert(0, _scripts)
+
+from sl2 import launcher  # noqa: E402
 
 
 def options(comp):

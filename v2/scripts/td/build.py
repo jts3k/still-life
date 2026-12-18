@@ -4,6 +4,12 @@ Usage: save an empty project as v2/td/still_life_v2.toe, then in the Textport:
 
     exec(open(project.folder + '/../scripts/td/build.py').read())
 
+To (re)build just some steps and leave the rest of the network untouched:
+
+    exec(open(project.folder + '/../scripts/td/build.py').read(), {**globals(), 'ONLY': ['bodies']})
+
+Rebuilding a step deletes its component, including anything you added inside it or wired to it.
+
 Re-running rebuilds only the components listed in STEPS and keeps their custom-parameter
 values (and anything in KEEP_PARS) so your tweaks survive. Parameter writes go through setp(),
 which records a problem instead of crashing if a name differs in this TD build. Any problems
@@ -163,7 +169,7 @@ def build_foureyes():
     near.inputConnectors[0].connect(th)
     near.viewer = True
 
-    # Quad: the four rectified views (TL TR / BL BR, each 576x324). NOT rotated: refocus works
+    # Quad: the four rectified views (TL TR / BL BR, each 576x324, or 1152x648 with quad_size full). NOT rotated: refocus works
     # in the rig's own coordinates, so rotate after refocusing.
     nq = make(c, ndiinTOP, "ndi_quad", 0, -450,  # noqa: F821
               comment="FOUREYES (quad): 4 rectified views, physical layout TL TR / BL BR.")
@@ -376,11 +382,288 @@ def build_tracker():
     return c
 
 
+# --- step 5: depth (metres per pixel from the quad, and a mask that is a slice of it) ------------
+
+def glsl_dat(c, shader, x, y):
+    """Text DAT synced to v2/scripts/td/glsl/<shader>.frag."""
+    d = make(c, textDAT, f"{shader}_frag", x, y)  # noqa: F821
+    setp(d, "file", os.path.relpath(os.path.join(V2, "scripts", "td", "glsl", shader + ".frag"),
+                                    project.folder).replace("\\", "/"))  # noqa: F821
+    setp(d, "syncfile", True)
+    return d
+
+
+def glsl_top(c, name, dat, inputs, x, y, uniforms=None, size=None, comment=None):
+    """GLSL Multi TOP. uniforms: {name: (x, y, z, w)}; a string is an expression."""
+    g = make(c, glslmultiTOP, name, x, y, comment)  # noqa: F821
+    for d in list(g.docked):
+        if d.name.endswith(("_pixel", "_compute")):
+            d.destroy()          # the shader lives in our synced DAT
+    for i, t in enumerate(inputs):
+        g.inputConnectors[i].connect(t)
+    setp(g, "pixeldat", dat.name)
+    setp(g, "format", "rgba32float")
+    setp(g, "inputextenduv", "hold")
+    if size:
+        setp(g, "outputresolution", "custom")
+        setp(g, "resolutionw", size[0])
+        setp(g, "resolutionh", size[1])
+    if uniforms:
+        g.seq.vec.numBlocks = len(uniforms)
+        for i, (u, vals) in enumerate(uniforms.items()):
+            setp(g, f"vec{i}name", u)
+            for ax, v in zip("xyzw", vals):
+                setp(g, f"vec{i}value{ax}", v, expr=isinstance(v, str))
+    return g
+
+
+def build_depth():
+    """quad -> match (plane sweep) -> fill -> smooth -> depth_out (m), conf_out, view_out, mask_out, cut_out.
+
+    Everything is seen from TL, like refocus's ghost_out, and turned by refocus's Rotate, so the
+    outputs line up with it.
+    """
+    from sl2 import rig
+    off = rig.offsets_frac()
+
+    c, keep = fresh_comp("depth", 0, -1200)
+    c.comment = "Step 5: depth from the quad, and a mask that keeps one slice of distance."
+    pg = c.appendCustomPage("Depth")
+
+    def knob(name, label, default, lo, hi, floor=0.0):
+        p = pg.appendFloat(name, label=label)[0]
+        p.min, p.clampMin = floor, True
+        p.normMin, p.normMax, p.default, p.val = lo, hi, default, default
+
+    knob("Near", "Mask near (m)", 0.3, 0, 8)
+    knob("Far", "Mask far (m)", 3.0, 0, 8)
+    knob("Softness", "Mask softness (m)", 0.3, 0, 2)
+    fo = pg.appendToggle("Follow", label="Mask follows the body")[0]
+    fo.default, fo.val = False, False
+    knob("Thickness", "Follow thickness (m)", 1.2, 0.2, 4)
+    knob("Trust", "Mask min. confidence", 0.15, 0, 1)
+    knob("Smooth", "Smoothing (s)", 0.1, 0, 1)
+    knob("Side", "Right cameras' vote", 0.5, 0, 1)
+    knob("Closest", "Closest distance searched (m)", 0.5, 0.3, 2, floor=0.3)
+    st = pg.appendInt("Steps", label="Distances tried")[0]
+    st.min, st.max, st.clampMin, st.clampMax = 16, 96, True, True
+    st.normMin, st.normMax, st.default, st.val = 16, 96, 64, 64
+    restore(c, keep)
+
+    # which slice: the Near/Far knobs, or a band around the tracked body (step 3)
+    body = make(c, selectCHOP, "body_in", 0, -500, comment="tracked distance, before refocus's offset")  # noqa: F821
+    setp(body, "chops", "../autofocus/target")
+    lag = make(c, lagCHOP, "body", 200, -500)  # noqa: F821
+    lag.inputConnectors[0].connect(body)
+    setp(lag, "lag1", 0.2)
+    setp(lag, "lag2", 0.2)
+    sl = make(c, constantCHOP, "slice", 400, -500, comment="the slice in use (m)")  # noqa: F821
+    sl.seq.const.numBlocks = 2
+    Z = "float(op('body')['focus'] or 0)"
+    for i, (ch, knob_, sign) in enumerate((("near", "Near", "-"), ("far", "Far", "+"))):
+        setp(sl, f"const{i}name", ch)
+        setp(sl, f"const{i}value", f"{Z} {sign} parent().par.Thickness.eval() / 2 "
+                                   f"if parent().par.Follow.eval() and {Z} > 0 else parent().par.{knob_}.eval()",
+             expr=True)
+    sl.viewer = True
+
+    dats = {n: glsl_dat(c, "depth_" + n, 200 * i, -300)
+            for i, n in enumerate(("prep", "match", "fill", "smooth", "mask"))}
+    P = "parent().par."
+    src = make(c, selectTOP, "quad_in", 0, 0, comment="the quad stream from step 1")  # noqa: F821
+    setp(src, "top", "../foureyes/quad_out")
+    # Match at a fixed size, so a bigger quad sharpens the picture without slowing this down.
+    small = make(c, resolutionTOP, "quad_small", 100, -100)  # noqa: F821
+    small.inputConnectors[0].connect(src)
+    setp(small, "outputresolution", "custom")
+    setp(small, "resolutionw", rig.TILE[0] * 2)
+    setp(small, "resolutionh", rig.TILE[1] * 2)
+    prep = glsl_top(c, "prep", dats["prep"], [small], 200, 0,
+                    comment="local detail, so the cameras' different exposure does not matter")
+    match = glsl_top(c, "match", dats["match"], [prep, small], 400, 0, {
+        "uOffBL": (*off["BL"], 0, 0), "uOffTR": (*off["TR"], 0, 0), "uOffBR": (*off["BR"], 0, 0),
+        "uRange": (0, f"1 / {P}Closest", f"{P}Steps", f"{P}Side")}, size=rig.TILE,
+        comment="raw depth: red = 1/Z, green = confidence")
+    t = match
+    for i, step in enumerate((6, 3, 1)):
+        t = glsl_top(c, f"fill{i + 1}", dats["fill"], [t, small], 600 + 200 * i, 0,
+                     {"uStep": (step, 9, 0, 0)}, comment="doubtful pixels borrow from trusted ones")
+    fb = make(c, feedbackTOP, "previous", 1200, -150)  # noqa: F821
+    fb.inputConnectors[0].connect(t)
+    smooth = glsl_top(c, "smooth", dats["smooth"], [t, fb], 1400, 0, {
+        "uMix": (f"1 - math.exp(-1 / (me.time.rate * max({P}Smooth, 0.001)))", 0, 0, 0)},
+        comment="calms flicker")
+    setp(fb, "top", "smooth")
+    mask = glsl_top(c, "packed", dats["mask"], [smooth], 1600, 0, {
+        "uSlice": ("op('slice')['near']", "op('slice')['far']", f"{P}Softness", f"{P}Trust"),
+        "uView": (0.5, 8, 0, 0)}, comment="R metres, G confidence, B grey picture, A mask")
+
+    crop = make(c, cropTOP, "crop_TL", 1400, 200)  # noqa: F821
+    crop.inputConnectors[0].connect(src)
+    for par, v in zip(("cropleft", "cropright", "cropbottom", "croptop"), (0, .5, .5, 1)):
+        setp(crop, par, v)
+
+    R = "int(op('../refocus').par.Rotate.eval())"
+    rotated = {}
+    for name, o, y in (("rot", mask, 0), ("rot_TL", crop, 200)):
+        f = make(c, flipTOP, name, 1800, y, comment="follows refocus's Rotate")  # noqa: F821
+        f.inputConnectors[0].connect(o)
+        setp_any(f, ["flop"], f"1 if {R} in (90, 270) else 0", expr=True)
+        setp_any(f, ["flipx"], f"1 if {R} in (90, 180) else 0", expr=True)
+        setp_any(f, ["flipy"], f"1 if {R} in (180, 270) else 0", expr=True)
+        rotated[name] = f
+
+    outs = {}
+    for i, (name, chan, note) in enumerate((("depth", "red", "metres (looks white: values go above 1)"),
+                                            ("conf", "green", "how much to trust each pixel"),
+                                            ("view", "blue", "depth for looking at, white = near"),
+                                            ("mask", "alpha", "white inside the slice"))):
+        y = -150 * i
+        ro = make(c, reorderTOP, f"pick_{name}", 2000, y)  # noqa: F821
+        ro.inputConnectors[0].connect(rotated["rot"])
+        for dst in ("red", "green", "blue", "alpha"):
+            setp(ro, f"output{dst}", "input1")
+            setp(ro, f"output{dst}chan", chan)
+        outs[name] = make(c, nullTOP, f"{name}_out", 2200, y, comment=note)  # noqa: F821
+        outs[name].inputConnectors[0].connect(ro)
+    cut = make(c, multiplyTOP, "cut_mult", 2400, 200)  # noqa: F821
+    cut.inputConnectors[0].connect(rotated["rot_TL"])
+    cut.inputConnectors[1].connect(outs["mask"])
+    setp(cut, "outputresolution", "custom")      # the picture's size, not the mask's
+    setp(cut, "resolutionw", "me.inputs[0].width", expr=True)
+    setp(cut, "resolutionh", "me.inputs[0].height", expr=True)
+    outs["cut"] = make(c, nullTOP, "cut_out", 2600, 200, comment="TL with everything outside the slice removed")  # noqa: F821
+    outs["cut"].inputConnectors[0].connect(cut)
+    for name, o in outs.items():
+        o.viewer = True
+        oo = make(c, outTOP, name, 2800, o.nodeY)  # noqa: F821
+        oo.inputConnectors[0].connect(o)
+    return c
+
+
+# --- step 6: bodies (stick figures now, and red ghosts of where they may be) -------------------
+
+BODIES_PORT, HORIZON_PORT = 9012, 9013      # pose_stereo.py --bodies-port, --ctrl-port
+
+
+def find_background():
+    """The picture the figures go over: a TOP called REFOCUS_OUT if there is one, else step 2."""
+    hits = op("/project1").findChildren(name="REFOCUS_OUT", type=TOP)  # noqa: F821
+    return hits[0].path if hits else "/project1/refocus/ghost_out"
+
+
+def build_bodies():
+    """/bodies from pose_stereo.py -> drawn by a shader -> turned like refocus -> over the background.
+
+    Project BODIES_OUT. overlay_out is the figures alone, see-through.
+    """
+    c, keep = fresh_comp("bodies", 300, -300)
+    c.comment = "Step 6: stick figures over the picture. White = now, red = predicted. Project BODIES_OUT."
+    pg = c.appendCustomPage("Bodies")
+
+    def knob(name, label, default, hi, lo=0.0):
+        p = pg.appendFloat(name, label=label)[0]
+        p.min, p.clampMin = lo, True
+        p.normMin, p.normMax, p.default, p.val = lo, hi, default, default
+
+    def colour(name, label, rgb):
+        for p, v in zip(pg.appendRGB(name, label=label), rgb):
+            p.default = p.val = v
+
+    bg = pg.appendTOP("Background", label="Draw over")[0]
+    bg.val = find_background()
+    knob("Horizon", "Predict ahead (s)", 5.0, 10)
+    knob("Live", "Live opacity", 1.0, 1)
+    knob("Ghost", "Ghost opacity", 0.9, 1)
+    knob("Fade", "Fade unsure ghosts", 0.5, 1)
+    colour("Livecolor", "Live colour", (1, 1, 1))
+    colour("Ghostcolor", "Ghost colour", (1, 0.08, 0.05))
+    knob("Thickness", "Line thickness", 0.008, 0.03, 0.001)
+    knob("Glow", "Ghost glow", 0.5, 1)
+    sc = pg.appendInt("Scale", label="Output size x background")[0]
+    sc.min, sc.max, sc.clampMin, sc.clampMax = 1, 4, True, True
+    sc.normMin, sc.normMax, sc.default, sc.val = 1, 4, 2, 2
+    if isinstance(keep.get("Background"), str) or keep.get("Background") is None:
+        keep.pop("Background", None)
+    else:
+        keep["Background"] = keep["Background"].path
+    restore(c, keep)
+    P = "parent().par."
+
+    # numbers in
+    osc = make(c, oscinCHOP, "osc_in", 0, 0, comment="161 numbers from pose_stereo.py")  # noqa: F821
+    setp(osc, "port", BODIES_PORT)
+    cnt = make(c, selectCHOP, "counter", 200, -150)  # noqa: F821
+    cnt.inputConnectors[0].connect(osc)
+    setp(cnt, "channames", "*bodies161")
+    moving = make(c, slopeCHOP, "changes", 400, -150)  # noqa: F821
+    moving.inputConnectors[0].connect(cnt)
+    onoff = make(c, logicCHOP, "arrived", 600, -150)  # noqa: F821
+    onoff.inputConnectors[0].connect(moving)
+    alive = make(c, lagCHOP, "signal", 800, -150, comment="1 while the tracker is sending, then falls to 0")  # noqa: F821
+    alive.inputConnectors[0].connect(onoff)
+    setp(alive, "lag1", 0)
+    setp(alive, "lag2", 1.5)
+    tex = make(c, choptoTOP, "numbers", 200, 0, comment="one row per number, for the shader")  # noqa: F821
+    setp(tex, "chop", "osc_in")
+    setp(tex, "dataformat", "r")
+    setp(tex, "format", "r32float")
+
+    # time ahead out
+    hz = make(c, constantCHOP, "horizon", 0, -300)  # noqa: F821
+    setp(hz, "const0name", "horizon")
+    setp(hz, "const0value", f"{P}Horizon", expr=True)
+    oo = make(c, oscoutCHOP, "osc_out", 200, -300, comment="tells pose_stereo.py how far ahead to look")  # noqa: F821
+    oo.inputConnectors[0].connect(hz)
+    setp(oo, "netaddress", "127.0.0.1")
+    setp(oo, "port", HORIZON_PORT)
+
+    # picture
+    back = make(c, selectTOP, "background", 0, 200)  # noqa: F821
+    setp(back, "top", f"{P}Background", expr=True)
+    R = "int(op('../refocus').par.Rotate.eval())"
+    B = "op('background')"
+    W = f"({B}.height if {R} in (90, 270) else {B}.width)"
+    H = f"({B}.width if {R} in (90, 270) else {B}.height)"
+    dat = glsl_dat(c, "bodies", 400, 150)
+    draw = glsl_top(c, "draw", dat, [tex], 400, 0, {
+        "uLive": (f"{P}Livecolorr", f"{P}Livecolorg", f"{P}Livecolorb", f"{P}Live"),
+        "uGhost": (f"{P}Ghostcolorr", f"{P}Ghostcolorg", f"{P}Ghostcolorb", f"{P}Ghost"),
+        "uLine": (f"{P}Thickness", f"{P}Glow", f"{P}Fade", "op('signal')[0] if op('signal').numChans else 0"),
+        "uAspect": (f"{W} / max({H}, 1)", 0, 0, 0)},
+        size=(1152, 648), comment="figures as TL sees them")
+    setp(draw, "resolutionw", f"{W} * {P}Scale", expr=True)
+    setp(draw, "resolutionh", f"{H} * {P}Scale", expr=True)
+    rot = make(c, flipTOP, "rot", 600, 0, comment="follows refocus's Rotate")  # noqa: F821
+    rot.inputConnectors[0].connect(draw)
+    setp_any(rot, ["flop"], f"1 if {R} in (90, 270) else 0", expr=True)
+    setp_any(rot, ["flipx"], f"1 if {R} in (90, 180) else 0", expr=True)
+    setp_any(rot, ["flipy"], f"1 if {R} in (180, 270) else 0", expr=True)
+    ov = make(c, nullTOP, "overlay_out", 800, 0)  # noqa: F821
+    ov.inputConnectors[0].connect(rot)
+    over = make(c, overTOP, "over", 1000, 100)  # noqa: F821
+    over.inputConnectors[0].connect(ov)
+    over.inputConnectors[1].connect(back)
+    setp(over, "outputresolution", "custom")
+    setp(over, "resolutionw", "me.inputs[0].width", expr=True)
+    setp(over, "resolutionh", "me.inputs[0].height", expr=True)
+    out = make(c, nullTOP, "BODIES_OUT", 1200, 100, comment="project this")  # noqa: F821
+    out.inputConnectors[0].connect(over)
+    out.viewer = True
+    for name, o in (("out", out), ("overlay", ov)):
+        x = make(c, outTOP, name, 1400, o.nodeY)  # noqa: F821
+        x.inputConnectors[0].connect(o)
+    setp(c, "opviewer", "./out")
+    return c
+
+
 # --- run ------------------------------------------------------------------------------------
 
 STREAMS = ("quad",)          # FourEyes NDI senders the build makes sure are on
-STEPS = [build_foureyes, build_refocus, build_autofocus, build_tracker]
+STEPS = [build_foureyes, build_refocus, build_autofocus, build_tracker, build_depth, build_bodies]
 
+if globals().get("ONLY"):
+    STEPS = [s for s in STEPS if s.__name__[len("build_"):] in ONLY]  # noqa: F821
 for _step in STEPS:
     _step()
 print(f"v2 build done ({', '.join(s.__name__ for s in STEPS)}).")

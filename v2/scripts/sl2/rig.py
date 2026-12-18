@@ -20,7 +20,7 @@ import os
 CAMS = ("TL", "TR", "BL", "BR")
 REF = "TL"
 CALIB = os.path.join(os.path.dirname(__file__), "..", "..", "config", "foureyes_calib.json")
-TILE = (576, 324)   # one view inside the 1152x648 quad NDI frame
+TILE = (576, 324)   # working size for depth and pose. The quad may arrive at twice this (quad_size full)
 
 
 def load(path=CALIB):

@@ -9,6 +9,7 @@ From a terminal (repo root):
     python v2/scripts/sl2/foureyes.py ndi depth on
     python v2/scripts/sl2/foureyes.py mode live
     python v2/scripts/sl2/foureyes.py role stream      # or camera
+    python v2/scripts/sl2/foureyes.py quad full        # 1152x648 per view in the stream role (half = 576x324)
     python v2/scripts/sl2/foureyes.py param live view depth
 
 In TD:
@@ -76,6 +77,15 @@ def set_role(role, host=None):
     return set_setting("role", role, host)
 
 
+def set_quad_size(size, host=None):
+    """half (576x324 per view) or full (1152x648 per view, more work for the Pi). Stream role only."""
+    if size not in ("half", "full"):
+        raise ValueError("quad size is half or full")
+    if "quad_size" not in state(host)["settings"]:
+        raise RuntimeError("this FourEyes does not know quad_size yet: deploy the newer FourEyes-repo to it")
+    return set_setting("quad_size", size, host)
+
+
 def set_mode(mode_id, host=None):
     """live, shuffle, rgbsplit, ghost, wiggle, echo, smear, bands, portrait."""
     return _post("/api/mode", host, id=mode_id)
@@ -100,6 +110,8 @@ if __name__ == "__main__":
         print(set_ndi(a[1], a[2] in ("on", "true", "1")))
     elif a[0] == "role" and len(a) == 2:
         print(set_role(a[1]))
+    elif a[0] == "quad" and len(a) == 2:
+        print(set_quad_size(a[1]))
     elif a[0] == "mode" and len(a) == 2:
         print(set_mode(a[1]))
     elif a[0] == "param" and len(a) == 4:

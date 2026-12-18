@@ -39,7 +39,9 @@ Terminal control: `python v2/scripts/sl2/foureyes.py state | mode live | ndi qua
 **Quad** (`quad` output): the four rectified views as 576×324 tiles, TL TR / BL BR. This is now
 the main input. **Set the camera's touchscreen switch to TD STREAM** (or run
 `python v2/scripts/sl2/foureyes.py role stream`): the Pi then skips effects and depth and sends only
-`quad`, at about 28 fps. In CAMERA it manages about 10 fps, and the build turns `quad` on if it is off.
+`quad`, at about 28 fps. For twice the resolution (2304×1296, so 1152×648 per view), run
+`python v2/scripts/sl2/foureyes.py quad full`; `quad half` goes back. Measured on 2026-12-18, the Pi
+cannot keep up: `full` gave 16 fps and 84 °C (throttling), against 28 fps and 75 °C for `half`. Refocus follows the new size by itself; depth keeps matching at the small size. In CAMERA it manages about 10 fps, and the build turns `quad` on if it is off.
 
 ### 2. Refocus (`/project1/refocus`)
 
@@ -110,3 +112,66 @@ Skeleton messages, always 99 floats, grouped by axis (33 x, 33 y, 33 z), matchin
 
 Type the address into the Regressor. Person 1 here is `z0` / *Person 0* in autofocus. z is
 MediaPipe's estimate, not metres. While a body is not seen nothing is sent, so the Regressor holds.
+
+### 5. Depth and mask (`/project1/depth`)
+
+Distance per pixel, computed on this machine's GPU from the same quad frame as the picture. The Pi's own `depth`
+stream is slower (about 10 fps) and is a separate stream, so it can trail a moving body. The shaders are in
+`scripts/td/glsl/`.
+
+| Node | What to look at |
+|---|---|
+| `prep` | local detail only, so the cameras' different exposures don't matter |
+| `match` | tries *Steps* distances per pixel and keeps the one where the views agree. Raw and speckled |
+| `fill1`-`fill3` | doubtful pixels borrow from trusted neighbours of similar colour |
+| `smooth` | calms flicker; big confident jumps pass straight through |
+
+| Output | What it is |
+|---|---|
+| `depth` | metres (looks white, because values go above 1) |
+| `view` | the same for looking at, white = near |
+| `conf` | how much to trust each pixel |
+| `mask` | white inside the slice of distance you chose |
+| `cut` | TL with everything outside the slice removed |
+
+All are seen from TL and follow refocus's *Rotate*, so they line up with `ghost_out`.
+
+| Knob | What it does |
+|---|---|
+| *Near*, *Far*, *Softness* | the slice, in metres |
+| *Follow*, *Thickness* | centre the slice on the tracked body instead (needs the tracker, step 4) |
+| *Trust* | leave out pixels less certain than this. 0 = keep everything |
+| *Smoothing* | seconds. High = calm, but trails behind movement |
+| *Right cameras' vote* | TR and BR help with upright edges (limbs), but are exposed about 18 ms after TL and BL. Lower it if fast movement smears |
+| *Closest*, *Steps* | search range and fineness. Fewer steps = less GPU |
+
+Limits: blank walls and darkness give nothing to match on (check `conf`). Heads against a blank wall get a
+halo. The floor near the dancer is at the dancer's distance, so it is in the mask too. One pixel of error
+is about 0.15 m at 2 m and 0.4 m at 3 m.
+
+### 6. Bodies (`/project1/bodies`)
+
+Stick figures over the picture: white = where the body is now, red = where it may be in *Predict ahead* seconds.
+Project `BODIES_OUT`. Add this step without touching the rest of the network:
+
+```
+exec(open(project.folder + '/../scripts/td/build.py').read(), {**globals(), 'ONLY': ['bodies']})
+```
+
+Then press *Start / restart* on `/project1/tracker`, which does the tracking and the predicting.
+
+| Knob | What it does |
+|---|---|
+| *Draw over* | the picture underneath. Found by itself if a TOP is called `REFOCUS_OUT` |
+| *Predict ahead (s)* | how far ahead the ghost looks, 0 to 30. Works live |
+| *Fade unsure ghosts* | 1 = a ghost with nothing similar to go on is nearly invisible. 0 = always solid |
+| *Output size x background* | draw lines finer than the picture |
+
+`overlay_out` is the figures alone, see-through, for your own compositing.
+
+How the ghost is made (`scripts/sl2/predict.py`): it remembers every pose since the tracker started, finds the
+moment whose last second looked most like the last second now, and shows what came next from where the body
+stands now. So it needs to watch for a while first (until then it lets the current motion coast to a stop), it is
+good at phrases that come back, and it guesses at anything new. The tracker's *Status* line shows
+`vs standing still`: +100% = always right, 0% = no better than assuming the body stays put. The memory is lost when
+the tracker stops.

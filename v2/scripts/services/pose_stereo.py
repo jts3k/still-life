@@ -20,11 +20,16 @@ OSC out (all floats, one value each, so a TD OSC In CHOP gets plain channels):
     /af/x0, /af/x1   torso centre in TL, 0..1 (left -> right as the camera sees it)
     /af/err          mean epipolar error of the torso (px): low = the two views agree
     /af/fps          frames processed per second
+    /bodies          (to --bodies-port) 161 floats for TD's stick figures: live 0, ghost 0, live 1,
+                     ghost 1, each 13 x [x, y, visibility] + how sure (0 = not there); then a counter.
+                     The ghost is where that body may be --horizon seconds from now (sl2/predict.py)
     /af/j0, /af/j1   33 x [x, y, z_m, vis] for each person (an OSC In DAT is better for these)
 
 Skeletons also go to --skel-host:--skel-port (default 127.0.0.1:9999, the Regressor's port) as
 /pose/1, /pose/2 and /pose/raw/1, /pose/raw/2. See sl2/skeleton.py for the layout. They need only
 the TL view, so they keep coming when the distance cannot be measured.
+
+OSC in, on --ctrl-port: /horizon <seconds>.
 
 Only one copy runs per OSC port. TD's tracker component starts this with --parent-pid, so it quits with TD.
 """
@@ -42,10 +47,12 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 V2 = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(V2, "scripts"))
-from sl2 import rig, skeleton, stereo_pose as sp  # noqa: E402
+from sl2 import predict, rig, skeleton, stereo_pose as sp  # noqa: E402
 
 import mediapipe as mp  # noqa: E402
 from mediapipe.tasks.python import BaseOptions, vision  # noqa: E402
+from pythonosc.dispatcher import Dispatcher  # noqa: E402
+from pythonosc.osc_server import BlockingOSCUDPServer  # noqa: E402
 from pythonosc.udp_client import SimpleUDPClient  # noqa: E402
 
 TILE = rig.TILE
@@ -174,6 +181,49 @@ def exit_with(pid):
     threading.Thread(target=wait, daemon=True).start()
 
 
+# ---------------------------------------------------------------- stick figures for TD
+
+class Bodies:
+    """Live bodies and their predicted ghosts, as the one fixed-length /bodies message."""
+    HOLD = 0.3          # s a figure stays after its last detection, so one missed frame does not blink
+
+    def __init__(self, people, horizon, host, port, ctrl_port):
+        self.predictor = predict.Predictor(people, horizon)
+        self.want = horizon
+        self.osc = SimpleUDPClient(host, port)
+        self.figs = [None] * people        # (time, 80 floats)
+        self.count = 0
+        if ctrl_port:
+            d = Dispatcher()
+            d.map("/horizon", self._horizon)
+            threading.Thread(target=BlockingOSCUDPServer(("127.0.0.1", ctrl_port), d).serve_forever, daemon=True).start()
+
+    def _horizon(self, _addr, *v):
+        if v and np.isfinite(v[0]):
+            self.want = float(v[0])        # applied by the main loop, between frames
+
+    def see(self, k, landmarks, now):
+        ghost, conf = self.predictor.update(k, now, landmarks)
+        lm = landmarks[list(predict.JOINTS)]
+        self.figs[k] = (now, [*lm[:, [0, 1, 3]].ravel(), 1.0,
+                              # joints hidden now are hidden in the ghost too: their positions are made up
+                              *np.column_stack([ghost, lm[:, 3]]).ravel(), max(conf, 0.01)])
+
+    def send(self, now):
+        self.predictor.set_horizon(self.want)
+        self.count = (self.count + 1) % 1000
+        out = []
+        for k in range(2):
+            f = self.figs[k] if k < len(self.figs) else None
+            out += f[1] if f and now - f[0] < self.HOLD else [0.0] * 80
+        self.osc.send_message("/bodies", [float(v) for v in out + [self.count]])
+
+    def status(self):
+        p = self.predictor
+        s = [f"{100 * p.skill(k):+.0f}%" for k in range(len(p.tracks)) if p.skill(k) is not None]
+        return f"ghost +{p.horizon:.1f}s  memory {p.seconds():.0f}s" + (f"  vs standing still {' '.join(s)}" if s else "")
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -184,6 +234,9 @@ def main():
     ap.add_argument("--people", type=int, default=2)
     ap.add_argument("--skel-host", default="127.0.0.1")
     ap.add_argument("--skel-port", type=int, default=9999, help="0 = do not send skeletons")
+    ap.add_argument("--bodies-port", type=int, default=9012, help="stick figures for TD")
+    ap.add_argument("--ctrl-port", type=int, default=9013, help="listens here for /horizon; 0 = off")
+    ap.add_argument("--horizon", type=float, default=5.0, help="seconds the ghost looks ahead")
     ap.add_argument("--parent-pid", type=int, default=0, help="quit when this process does")
     ap.add_argument("--show", action="store_true")
     ap.add_argument("--files")
@@ -199,6 +252,7 @@ def main():
     osc = SimpleUDPClient(a.host, a.port)
     skel = SimpleUDPClient(a.skel_host, a.skel_port) if a.skel_port else None
     slots = sp.Slots(a.people)
+    bodies = Bodies(a.people, a.horizon, a.host, a.bodies_port, a.ctrl_port)
     if a.save:
         os.makedirs(a.save, exist_ok=True)
     print(f"pair {PAIR}, offset {OFF.round(2)} px*m, model {a.model}, OSC -> {a.host}:{a.port}, "
@@ -225,6 +279,11 @@ def main():
                 if k is not None:
                     for addr, vals in skeleton.messages(k, A):
                         skel.send_message(addr, vals)
+
+        for A, k in zip(people[PAIR[0]], slot_of):
+            if k is not None:
+                bodies.see(k, A, now)
+        bodies.send(now)
 
         found, ids = [], []   # (centre_x, centre_y, z, err, landmarks_with_z, BL landmarks), slot
         for ia, ib in sp.match(people[PAIR[0]], people[PAIR[1]], OFF, TILE):
@@ -265,7 +324,8 @@ def main():
             seen = {c: len(people[c]) for c in PAIR}
             print(f"{fps:4.1f} fps  detected {seen}  matched {len(found)}  "
                   + "  ".join(f"z{k}={zs[k]:.2f}m{'' if seen_now[k] else ' (held)'}" for k in range(a.people))
-                  + (f"  err={np.mean([f[3] for f in found]):.1f}px" if found else ""), flush=True)
+                  + (f"  err={np.mean([f[3] for f in found]):.1f}px" if found else "")
+                  + "  " + bodies.status(), flush=True)
 
         if a.show:
             views = [tl[c].copy() for c in PAIR]
@@ -273,7 +333,7 @@ def main():
                 col = COLS[(k or 0) % 2]
                 draw(views[0], f[4], col)
                 draw(views[1], f[5], col)
-                x, y = int(f[0] * TILE[0]), int(f[1] * TILE[1])
+                x, y = int(f[0] * views[0].shape[1]), int(f[1] * views[0].shape[0])
                 cv2.putText(views[0], f"{f[2]:.2f} m", (x - 30, max(20, y - 40)), 0, 0.7, col, 2, cv2.LINE_AA)
             cv2.imshow("pose_stereo  (top: TL, bottom: BL)  q = quit", np.vstack(views))
             if cv2.waitKey(1) & 0xFF == ord("q"):
