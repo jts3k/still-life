@@ -12,7 +12,7 @@ from sl2 import launcher  # noqa: E402
 
 def options(comp):
     p = comp.par
-    args = ["--model", p.Model.eval(), "--skel-host", p.Skelhost.eval() or "127.0.0.1",
+    args = ["--source", "td", "--model", p.Model.eval(), "--skel-host", p.Skelhost.eval() or "127.0.0.1",
             "--skel-port", int(p.Skelport.eval()) if p.Skeleton.eval() else 0]
     return args + (["--show"] if p.Show.eval() else [])
 

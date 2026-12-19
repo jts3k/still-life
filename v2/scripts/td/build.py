@@ -115,10 +115,12 @@ def build_foureyes():
     """NDI from FourEyes -> rotated upright -> clean outputs, plus a depth 'near slice'.
 
     Outputs (what later steps read):  main_out (colour/effect),  depth_out (grey, white = near),
-    near_out (white where something is closer than the Nearslice level).
+    near_out (white where something is closer than the Nearslice level),
+    quad_out (the four rectified views; from the raw mosaic, rectified and colour matched here).
     """
+    from sl2 import rig
     c, keep = fresh_comp("foureyes", 0, 0)
-    c.comment = "Step 1: FourEyes NDI input. Custom pars: Rotate, Nearslice, Softness."
+    c.comment = "Step 1: FourEyes NDI input. Custom pars: Rotate, Nearslice, Softness, Views, Colourmatch."
 
     pg = c.appendCustomPage("FourEyes")
     rot = pg.appendMenu("Rotate", label="Rotate (deg)")[0]
@@ -130,6 +132,12 @@ def build_foureyes():
     ns.normMin, ns.normMax, ns.default, ns.val = 0, 1, 0.6, 0.6
     so = pg.appendFloat("Softness", label="Slice softness")[0]
     so.normMin, so.normMax, so.default, so.val = 0, 0.3, 0.05, 0.05
+    vi = pg.appendMenu("Views", label="Four views from")[0]
+    vi.menuNames = ["auto", "raw", "quad"]
+    vi.menuLabels = ["Whichever is sending", "Raw (rectified here)", "Quad (rectified by the Pi)"]
+    vi.default = vi.val = "auto"
+    cm = pg.appendToggle("Colourmatch", label="Match the cameras' colours")[0]
+    cm.default = cm.val = True
     restore(c, keep)
 
     # Flip TOP: flop transposes x/y; with one flip that is a 90-degree rotation.
@@ -169,17 +177,61 @@ def build_foureyes():
     near.inputConnectors[0].connect(th)
     near.viewer = True
 
-    # Quad: the four rectified views (TL TR / BL BR, each 576x324, or 1152x648 with quad_size full). NOT rotated: refocus works
-    # in the rig's own coordinates, so rotate after refocusing.
+    # Quad: the four rectified views, TL TR / BL BR. NOT rotated: refocus works in the rig's own coordinates,
+    # so rotate after refocusing. Two ways to get it:
+    #   raw   the untouched mosaic (1152x648 per view), rectified and colour matched here. TD STREAM sends this.
+    #   quad  already done by the Pi, at 576x324 per view. CAMERA sends this if its quad sender is on.
+    nr = make(c, ndiinTOP, "ndi_raw", 0, -650,  # noqa: F821
+              comment="FOUREYES (raw): the mosaic as the sensors deliver it, BL TL / TR BR.")
+    setp_any(nr, ["name", "sourcename", "source"], "FOUREYES (raw)", label_hint="source")
     nq = make(c, ndiinTOP, "ndi_quad", 0, -450,  # noqa: F821
-              comment="FOUREYES (quad): 4 rectified views, physical layout TL TR / BL BR.")
+              comment="FOUREYES (quad): 4 views rectified by the Pi, TL TR / BL BR.")
     setp_any(nq, ["name", "sourcename", "source"], "FOUREYES (quad)", label_hint="source")
-    qout = make(c, nullTOP, "quad_out", 400, -450)  # noqa: F821
-    qout.inputConnectors[0].connect(nq)
+    dats = {n: glsl_dat(c, n, 200 + 200 * i, -1000) for i, n in enumerate(("rectify", "colour_gains", "colour_match"))}
+    rect = glsl_top(c, "rectify", dats["rectify"], [nr], 200, -650,
+                    {f"u{cam}_{n}": v for cam, u in rig.rectify_uniforms().items() for n, v in u.items()},
+                    comment="lens distortion out, all four views onto one plane, sorted TL TR / BL BR")
+    blank = make(c, constantTOP, "blank", 200, -800)  # noqa: F821
+    for par, v in (("colorr", 0), ("colorg", 0), ("colorb", 0), ("alpha", 0), ("outputresolution", "custom"),
+                   ("resolutionw", 4), ("resolutionh", 1), ("format", "rgba32float")):
+        setp(blank, par, v)
+    fb = make(c, feedbackTOP, "gains_before", 400, -800)  # noqa: F821
+    fb.inputConnectors[0].connect(blank)
+    gains = glsl_top(c, "colour_gains", dats["colour_gains"], [rect, fb], 600, -800,
+                     {"uMix": ("1 - math.exp(-1 / (me.time.rate * 2.5))", 0, 0, 0)}, size=(4, 1),
+                     comment="4 pixels: what makes TL, TR, BL, BR match TL")
+    setp(fb, "top", "colour_gains")
+    matched = glsl_top(c, "colour_match", dats["colour_match"], [rect, gains], 800, -650,
+                       {"uOn": ("1 if parent().par.Colourmatch.eval() else 0", 0, 0, 0)},
+                       comment="the Pi's quad, at full resolution")
+    for g in (rect, matched):
+        setp(g, "format", "rgba8fixed")
+    for s_, y in (("raw", -800), ("quad", -550)):
+        info = make(c, infoCHOP, f"info_{s_}", 0, y, comment=f"is FOUREYES ({s_}) arriving?")  # noqa: F821
+        setp(info, "op", f"ndi_{s_}")
+    pick = make(c, switchTOP, "pick_views", 1000, -450, comment="0 = the Pi's quad, 1 = ours from raw")  # noqa: F821
+    pick.inputConnectors[0].connect(nq)
+    pick.inputConnectors[1].connect(matched)
+    setp(pick, "index", "{'raw': 1, 'quad': 0}.get(parent().par.Views.eval(), "
+                        "0 if op('info_quad')['connected'] and not op('info_raw')['connected'] else 1)", expr=True)
+    qout = make(c, nullTOP, "quad_out", 1200, -450)  # noqa: F821
+    qout.inputConnectors[0].connect(pick)
     qout.viewer = True
+    # The tracker gets its picture from here, not from the Pi: a second full-size stream from the Pi (about
+    # 125 Mbps each) is more than Wi-Fi carries, and then both break up.
+    small = make(c, resolutionTOP, "quad_small", 1400, -650)  # noqa: F821
+    small.inputConnectors[0].connect(qout)
+    setp(small, "outputresolution", "custom")
+    setp(small, "resolutionw", rig.TILE[0] * 2)
+    setp(small, "resolutionh", rig.TILE[1] * 2)
+    send = make(c, ndioutTOP, "to_tracker", 1600, -650,  # noqa: F821
+                comment="the quad for pose_stereo.py, inside this computer")
+    send.inputConnectors[0].connect(small)
+    setp_any(send, ["name", "sourcename"], "still_life quad", label_hint="source name")
+    setp(send, "active", True)
 
     for name, o, x in (("main", outs["main"], 600), ("depth", outs["depth"], 1000),
-                       ("near", near, 1000), ("quad", qout, 600)):
+                       ("near", near, 1000), ("quad", qout, 1400)):
         oo = make(c, outTOP, name, x, o.nodeY)  # noqa: F821
         oo.inputConnectors[0].connect(o)
 

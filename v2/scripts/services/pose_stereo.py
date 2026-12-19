@@ -1,4 +1,4 @@
-"""Stereo pose: FourEyes quad (NDI) -> MediaPipe on TL and BL -> body distance -> OSC to TD.
+"""Stereo pose: FourEyes raw or quad (NDI) -> MediaPipe on TL and BL -> body distance -> OSC to TD.
 
 Both detections come from the same quad frame, which is the point of doing this outside TD:
 TL and BL are captured simultaneously, so the vertical offset between the same joint in the
@@ -65,28 +65,66 @@ OFF = np.subtract(OFFS[PAIR[1]], OFFS[PAIR[0]])     # BL relative to TL, px*m
 # ---------------------------------------------------------------- sources
 
 class NDISource:
-    def __init__(self, name="FOUREYES (quad)", wait=10):
+    """The quad from TD, or straight from the Pi: FOUREYES (raw), rectified here, or FOUREYES (quad).
+
+    Straight from the Pi is for running without TD. Next to TD it means a second full-size stream,
+    which is too much for Wi-Fi.
+    """
+    TD, RAW, QUAD = "(STILL_LIFE QUAD)", "FOUREYES (RAW)", "FOUREYES (QUAD)"
+    STALLED = 3          # reads of 1 s without a frame before looking again (the camera may have switched)
+
+    def __init__(self, source="auto", wait=10):
         import NDIlib as ndi
         self.ndi = ndi
+        self.names = {"td": (self.TD,), "pi": (self.RAW, self.QUAD)}.get(source, (self.TD, self.RAW, self.QUAD))
         if not ndi.initialize():
             raise RuntimeError("NDI init failed")
-        find = ndi.find_create_v2()
-        t0, src = time.time(), None
-        while src is None and time.time() - t0 < wait:
-            ndi.find_wait_for_sources(find, 1000)
-            src = next((s for s in ndi.find_get_current_sources(find) if s.ndi_name.upper().endswith(name.upper())
-                        or s.ndi_name.upper() == name.upper()), None)
-        if src is None:
-            raise RuntimeError(f"no NDI source {name!r}. Is quad on? python v2/scripts/sl2/foureyes.py ndi quad on")
-        print("NDI:", src.ndi_name)
-        rc = ndi.RecvCreateV3()
-        rc.color_format = ndi.RECV_COLOR_FORMAT_BGRX_BGRA
-        self.recv = ndi.recv_create_v3(rc)
-        ndi.recv_connect(self.recv, src)
-        ndi.find_destroy(find)
+        self.recv, self.raw, self.maps, self.missed = None, False, None, 0
+        self.find = ndi.find_create_v2()        # kept, so it knows about sources that come and go
+        if not self.connect(wait):
+            if source == "td":
+                raise RuntimeError("no picture from TD: build 'foureyes' again, and check /project1/foureyes/to_tracker")
+            raise RuntimeError("no NDI source FOUREYES (raw) or (quad). Set the camera's touchscreen to TD STREAM, "
+                               "or: python v2/scripts/sl2/foureyes.py role stream")
+
+    def connect(self, wait=1):
+        ndi, t0 = self.ndi, time.time()
+        while time.time() - t0 < wait:
+            ndi.find_wait_for_sources(self.find, 1000)
+            found = {s.ndi_name.upper(): s for s in ndi.find_get_current_sources(self.find)}
+            for name in self.names:
+                src = next((s for n, s in found.items() if n.endswith(name)), None)
+                if src is None:
+                    continue
+                if self.recv is not None:
+                    ndi.recv_destroy(self.recv)
+                rc = ndi.RecvCreateV3()
+                rc.color_format = ndi.RECV_COLOR_FORMAT_BGRX_BGRA
+                self.recv = ndi.recv_create_v3(rc)
+                ndi.recv_connect(self.recv, src)
+                self.raw, self.missed = name == self.RAW, 0
+                print("NDI:", src.ndi_name, flush=True)
+                return True
+        return False
 
     def read(self):
-        """Newest frame (drains anything queued so we never fall behind)."""
+        """Newest frame as a rectified quad, or None."""
+        frame = self._newest()
+        if frame is None:
+            self.missed += 1
+            if self.missed >= self.STALLED:
+                self.connect()
+            return None
+        self.missed = 0
+        if not self.raw:
+            return frame
+        size = frame.shape[1::-1]
+        if self.maps is None or self.maps[0] != size:
+            self.maps = (size, cv2.convertMaps(*rig.quad_map(size), cv2.CV_16SC2))
+        return cv2.remap(frame, *self.maps[1], cv2.INTER_LINEAR)
+
+    def _newest(self):
+        """Drains anything queued so we never fall behind."""
         ndi, frame = self.ndi, None
         timeout = 1000
         while True:
@@ -244,6 +282,8 @@ def main():
     ap.add_argument("--horizon", type=float, default=5.0, help="seconds the ghost looks ahead")
     ap.add_argument("--parent-pid", type=int, default=0, help="quit when this process does")
     ap.add_argument("--show", action="store_true")
+    ap.add_argument("--source", default="auto", choices=["auto", "td", "pi"],
+                    help="td = the picture TD passes on, pi = straight from the camera, auto = td if it is there")
     ap.add_argument("--files")
     ap.add_argument("--save")
     ap.add_argument("--save-every", type=int, default=30)
@@ -252,7 +292,7 @@ def main():
     lock = only_copy(a.port)  # noqa: F841  (held until exit)
     if a.parent_pid:
         exit_with(a.parent_pid)
-    src = FileSource(a.files) if a.files else NDISource()
+    src = FileSource(a.files) if a.files else NDISource(a.source)
     lmk = {c: landmarker(a.model, a.people) for c in PAIR}     # one per view: VIDEO mode tracks over time
     osc = SimpleUDPClient(a.host, a.port)
     skel = SimpleUDPClient(a.skel_host, a.skel_port) if a.skel_port else None
@@ -333,7 +373,7 @@ def main():
                   + "  " + bodies.status(), flush=True)
 
         if a.show:
-            views = [tl[c].copy() for c in PAIR]
+            views = [cv2.resize(tl[c], TILE, interpolation=cv2.INTER_AREA) for c in PAIR]
             for f, k in zip(found, ids):
                 col = COLS[(k or 0) % 2]
                 draw(views[0], f[4], col)

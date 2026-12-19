@@ -9,27 +9,55 @@ From a terminal (repo root):
     python v2/scripts/sl2/foureyes.py ndi depth on
     python v2/scripts/sl2/foureyes.py mode live
     python v2/scripts/sl2/foureyes.py role stream      # or camera
-    python v2/scripts/sl2/foureyes.py quad full        # 1152x648 per view in the stream role (half = 576x324)
+    python v2/scripts/sl2/foureyes.py quad raw         # stream role: untouched 1152x648 views, rectified on this computer
+    python v2/scripts/sl2/foureyes.py quad half        # stream role: 576x324 views, rectified by the Pi
     python v2/scripts/sl2/foureyes.py param live view depth
+
+The camera is looked for at each address in HOSTS. To force one, set the environment variable FOUREYES_HOST.
 
 In TD:
     from sl2 import foureyes as fe
     fe.ensure_streams(); fe.set_mode('live')
 """
 import json
+import os
+import socket
 import sys
 import urllib.parse
 import urllib.request
 
-HOST = "192.168.8.166"   # foureyes.local also works where mDNS resolves
+HOSTS = ("192.168.8.166",     # on the GL.iNet router
+         "192.168.137.65",    # on this laptop's Mobile hotspot
+         "foureyes.local")    # anywhere mDNS resolves
 PORT = 8000
 TIMEOUT = 1.5            # seconds; keep short because TD blocks while waiting
 STREAMS = ("main", "depth", "quad")
 
 
+_found = None
+
+
+def find_host():
+    """The first address that answers; remembered until it stops answering."""
+    global _found
+    forced = os.environ.get("FOUREYES_HOST")
+    if forced:
+        return forced
+    for h in ([_found] if _found else []) + [h for h in HOSTS if h != _found]:
+        try:
+            socket.create_connection((h, PORT), timeout=0.5).close()
+            _found = h
+            return h
+        except OSError:
+            pass
+    _found = None
+    raise ConnectionError(f"FourEyes does not answer at {', '.join(HOSTS)}. If it has a new address, "
+                          "add it to HOSTS in v2/scripts/sl2/foureyes.py")
+
+
 def _url(path, host=None, **query):
     q = ("?" + urllib.parse.urlencode(query)) if query else ""
-    return f"http://{host or HOST}:{PORT}{path}{q}"
+    return f"http://{host or find_host()}:{PORT}{path}{q}"
 
 
 def _get(path, host=None):
@@ -64,7 +92,7 @@ def ensure_streams(streams=("main", "depth"), host=None):
     """Turn on the given NDI senders if they are off. Returns the list it switched on."""
     st = state(host)
     if st["settings"].get("role") == "stream":
-        return []          # TD STREAM role: the camera sends quad (only) by itself
+        return []          # TD STREAM role: the camera sends raw (or quad) by itself
     cur = st["settings"]["ndi"]
     turned = [s for s in streams if not cur.get(s)]
     for s in turned:
@@ -73,14 +101,19 @@ def ensure_streams(streams=("main", "depth"), host=None):
 
 
 def set_role(role, host=None):
-    """camera (effects + stills) or stream (quad only, fastest). Same as the touchscreen switch."""
+    """camera (effects + stills) or stream (the four views only, fastest). Same as the touchscreen switch."""
     return set_setting("role", role, host)
 
 
 def set_quad_size(size, host=None):
-    """half (576x324 per view) or full (1152x648 per view, more work for the Pi). Stream role only."""
-    if size not in ("half", "full"):
-        raise ValueError("quad size is half or full")
+    """What the stream role sends. The camera role is not affected.
+
+    raw:  FOUREYES (raw), the untouched mosaic, 1152x648 per view. TD and the tracker rectify it. 28 fps.
+    half: FOUREYES (quad), 576x324 per view, rectified by the Pi. 28 fps.
+    full: FOUREYES (quad), 1152x648 per view, rectified by the Pi. Too much for it: 16 fps and overheating.
+    """
+    if size not in ("raw", "half", "full"):
+        raise ValueError("quad size is raw, half or full")
     if "quad_size" not in state(host)["settings"]:
         raise RuntimeError("this FourEyes does not know quad_size yet: deploy the newer FourEyes-repo to it")
     return set_setting("quad_size", size, host)

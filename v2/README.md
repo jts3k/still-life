@@ -19,8 +19,8 @@ It rebuilds the step components and keeps your custom-parameter values.
 
 ### 1. FourEyes input (`/project1/foureyes`)
 
-FourEyes (Pi 5 quad camera, `192.168.8.166`, UI at http://192.168.8.166:8000) sends NDI over
-the GL.iNet Ethernet link. **Its NDI senders stay off between sessions until you switch them on.** The build
+FourEyes (Pi 5 quad camera, UI at http://192.168.8.166:8000) sends NDI over the GL.iNet Ethernet link.
+Without the router, use the laptop's Mobile hotspot: `HOSTS` in `foureyes.py` lists the addresses tried. **Its NDI senders stay off between sessions until you switch them on.** The build
 switches `main` and `depth` on, or you can run `python v2/scripts/sl2/foureyes.py ndi depth on`.
 
 | Output | What it is |
@@ -36,12 +36,29 @@ separates a body from the room.
 
 Terminal control: `python v2/scripts/sl2/foureyes.py state | mode live | ndi quad on | set far 6`.
 
-**Quad** (`quad` output): the four rectified views as 576×324 tiles, TL TR / BL BR. This is now
-the main input. **Set the camera's touchscreen switch to TD STREAM** (or run
-`python v2/scripts/sl2/foureyes.py role stream`): the Pi then skips effects and depth and sends only
-`quad`, at about 28 fps. For twice the resolution (2304×1296, so 1152×648 per view), run
-`python v2/scripts/sl2/foureyes.py quad full`; `quad half` goes back. Measured on 2026-12-18, the Pi
-cannot keep up: `full` gave 16 fps and 84 °C (throttling), against 28 fps and 75 °C for `half`. Refocus follows the new size by itself; depth keeps matching at the small size. In CAMERA it manages about 10 fps, and the build turns `quad` on if it is off.
+**Quad** (`quad` output): the four rectified views, TL TR / BL BR, 1152×648 each. This is the main input.
+**Set the camera's touchscreen switch to TD STREAM** (or run `python v2/scripts/sl2/foureyes.py role stream`).
+The Pi then skips effects and depth and sends its sensor picture untouched as `FOUREYES (raw)`, and the
+straightening and colour matching happen here on the GPU:
+
+| Node | What to look at |
+|---|---|
+| `ndi_raw` | the mosaic as it arrives: bent lenses, views in the order BL TL / TR BR |
+| `rectify` | lens distortion out, all four on one plane, sorted TL TR / BL BR |
+| `colour_gains` | 4 pixels: what brings each camera's colour to TL's. Drifts over a few seconds |
+| `colour_match` | `rectify` with those applied |
+| `pick_views` | ours from raw, or the Pi's own quad |
+| `to_tracker` | passes the quad (576×324 per view) to the tracker inside this computer, so the Pi sends only one stream. One is about 125 Mbps; two are too much for Wi-Fi, and the picture blinks to black |
+
+| Knob | What it does |
+|---|---|
+| *Four views from* | *Whichever is sending* follows the touchscreen switch by itself |
+| *Match the cameras' colours* | turn it off if one view looks too bright. It compares the middle of each view, which goes wrong when something is closer than about a metre |
+
+In CAMERA the Pi keeps its effects and sends its own 576×324 quad at about 10 fps (if its quad sender is on).
+`foureyes.py quad half` makes TD STREAM send the small Pi-made quad too; `quad raw` goes back.
+Measured with a receiver connected: `raw` 28 fps at 71 °C; the Pi doing the same size itself (`quad full`) 16 fps at 84 °C.
+The calibration in `v2/config/` must match the one on the Pi: re-copy it after recalibrating, then build `foureyes` and `refocus` again.
 
 ### 2. Refocus (`/project1/refocus`)
 
@@ -49,7 +66,7 @@ Synthetic-aperture refocus in TD, the same idea as FourEyes's "Refocus Ghost". T
 already put all four views on one plane, so focusing at Z metres is just shifting camera *j* by
 `offset_j / Z` and averaging. The offsets come from the calibration (`v2/config/foureyes_calib.json`,
 a copy from FourEyes-repo) and `python v2/scripts/sl2/rig.py` prints them. TR is about 28 px·m and BL
-about 24 px·m at tile size.
+about 24 px·m at 576×324, twice that at 1152×648.
 
 | Node | What to look at |
 |---|---|
@@ -64,7 +81,8 @@ the real optics ("parallax > 1" on FourEyes) needs a per-pixel depth map.
 
 ### 3. Autofocus from the body (`/project1/autofocus`)
 
-Pose runs outside TD, in `scripts/services/pose_stereo.py`. It takes one quad frame, runs MediaPipe
+Pose runs outside TD, in `scripts/services/pose_stereo.py`. It takes one quad frame (from
+TD's `to_tracker`, or straight from the Pi when TD is not running), runs MediaPipe
 on TL and BL, and measures how far each torso joint moved between the two views: `Z = 24.3 / dy`.
 TL and BL must come from the *same* frame, or movement would look like depth. That is why this is
 one process and not two copies of the TD plugin.
