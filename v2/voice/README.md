@@ -13,8 +13,9 @@ You need Max 9, or Ableton Live 12 Suite (or Live with Max for Live). Windows, o
 2. Open it:
    - **Live:** drag `StillVoice.amxd` onto an **audio track**. Pick your mic as the track's input and set Monitor to **In**.
    - **Max:** open `StillVoice.maxpat` and turn audio on. It listens to input 1.
-3. The first time on a computer it downloads what it needs by itself (about 75 MB). The line at the bottom shows how far it is.
-   It starts speaking early on, and starts listening at **ready**. After that it works offline.
+3. The first time, it downloads what it needs by itself (about 75 MB, into the folder's `runtime`). The line at the bottom
+   shows how far it is. You can type to it after a few seconds; it starts listening at **ready**. From then on it works
+   offline (see [Offline](#offline)).
 4. Its memory starts empty, so it is silent. Talk to it, type in the box and press Enter, or load a text with **Source text…**. What it hears turns up in what it says.
 
 Through speakers it also hears, and learns from, itself. If you don't want that, use headphones or keep the mic away
@@ -64,6 +65,69 @@ Good first moves: start at Mutate 0 and turn it up slowly. Say one odd phrase th
 Freeze on a vowel, turn Ring up, then sweep Formant.
 In Live, Mutate and the other dials can be automated and MIDI-mapped.
 
+## How it works
+
+Three parts, all on your computer: ears that transcribe, a memory that mutates words, and a voice that is synthesized live.
+
+### Listening: sherpa-onnx with a streaming Zipformer
+
+- The input (in Live, left and right mixed) is filtered below 6.5 kHz, resampled to 16 kHz and passed to Node in 40 ms
+  chunks (`still-voice-ear.js`).
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs a streaming speech recognizer on the CPU: a Zipformer transducer,
+  the English model by [Kroko / Banafo](https://huggingface.co/Banafo/Kroko-ASR) (68 MB), with greedy search. It transcribes
+  while you speak, so words show up in **Heard** about 0.3 s behind the voice.
+- A phrase ends after about 0.9 s without a new word, or after 10 s. Only whole phrases are learned.
+- It also measures level, brightness and onsets every 40 ms. The last 3 seconds of these drive **Disturb** and **Chaos**.
+- English only. Before learning, text is lowercased and reduced to letters, spaces and `' . , ? ! -`, so numbers are dropped.
+
+### Memory: an echo state network that reads letters
+
+- The reservoir is 800 neurons with 10 random connections each. It reads text one letter at a time, and a trained readout
+  predicts the next letter. Only the readout learns. It is updated with each new phrase, in about 0.1–0.2 s (ridge regression).
+- To speak, it picks a phrase it remembers: a sentence from the text file or a phrase it heard, at most 16 words. **Learn**
+  makes heard phrases more likely to come back, **Forget** makes older ones fade.
+- Then it retells the phrase letter by letter. In each word it may slip (**Mutate**, raised by **Disturb** × loudness).
+  From there it finishes the word from its own predictions (**Temp**, plus **Chaos** × loudness) and may wander on into
+  the next words. **Feedback** and **Leak** change how long the reservoir's echoes last.
+- Limits: the text file counts up to 12,000 characters (about 2,000 words). Of heard phrases, the latest 150 are kept for
+  retelling and **Relearn**; older ones leave a fading trace until Relearn. In practice **Forget** is the tighter limit: at
+  0.05 a phrase has half its weight after about 14 newer ones. This also fades the text file. At 0 nothing fades.
+- It starts empty and stays silent until it knows something. **Forget all** empties it again.
+
+### Voice: phonemes, a mouth track, and a formant synth in gen~
+
+No recorded voice and no neural network: the voice is built from a model of the throat and mouth. That makes it sound
+robotic, but every part of it can be played while it speaks.
+
+1. **Phonemes.** [espeak-ng](https://github.com/espeak-ng/espeak-ng), compiled to WebAssembly and run in Node, turns the
+   text into phonemes (US English, IPA). It also pronounces invented words, which the reservoir makes plenty of.
+2. **Mouth track** (`lib/mouth.js`). Each phoneme becomes a target for the mouth, from published measurements of
+   adult male voices (Peterson & Barney 1952, Klatt 1980): three formant frequencies, voicing, breath, nasality, and hiss with its
+   own pitch and width. Stressed vowels are longer and higher; stops are a closure, a burst and a puff of air. Statements fall at the end,
+   questions rise. The targets are smoothed into 10 channels, one frame per millisecond, and written straight into a `buffer~`
+   (`still-voice-mouth.js`).
+3. **Synth** (`lib/formant.genexpr`, in `gen~`), after Klatt's formant synthesizer:
+   - a glottal pulse with a softened spectrum (**Pitch**, **Melody**, **Tension**), with slight random wobble;
+   - breath noise that follows the opening of the vocal cords (**Breath**);
+   - a nasal pole and zero, which cancel until the nose opens;
+   - five resonators in a row for the mouth, the first three from the track (**Formant** scales them all, **Ring** narrows them);
+   - one more resonator for s, sh, f and the bursts of t, k and p.
+
+   It reads the track at the rate set by **Speed**, so speed changes mid-word. **Glide** slows the mouth down, **Freeze** stops it.
+
+How clear it is: in `test/formant.test.js` the built-in recognizer catches about 60% of the words in ten test sentences.
+
+## Offline
+
+After the first download, nothing goes online. Listening, learning and speaking all run on your computer. OSC only uses
+this computer's local address. This was checked by running everything with network access blocked.
+
+- The first download needs the internet, once per copy of the folder. It goes into `runtime` inside the folder: moving the
+  folder keeps it; a new unzipped copy downloads again.
+- For a computer that is never online: on Windows, copy the whole folder, `runtime` included, from a Windows computer
+  where it has run. On a Mac, do the first download on that Mac (see [If something is wrong](#if-something-is-wrong)).
+- Max itself may look for updates. That is not needed for this device.
+
 ## OSC (optional)
 
 It listens on port **9020**, on this computer only, and sends to **127.0.0.1:9021**. To change these, edit the two
@@ -86,6 +150,7 @@ It sends `/voice/heard "…" final`, `/voice/said "…"`, `/voice/speaking 0/1` 
 - **It does not hear you:** check the level meter. In Live, Monitor must be **In**. Also check **Listen** is on.
 - **"OSC port 9020 is already in use":** another copy is open. Everything except OSC input still works.
 - **The download fails:** it tries again every 30 seconds. Finished parts are kept.
+- **It is slow to react to a dial:** the memory dials count from the next phrase, and long phrases at low Speed take a while.
 - **Mac: a library could not be loaded:** delete the `runtime` folder and open it again on that Mac. Don't copy `runtime` between computers.
 
 ## How it is built
@@ -96,7 +161,7 @@ It sends `/voice/heard "…" final`, `/voice/said "…"`, `/voice/speaking 0/1` 
 | `still-voice-ear.js` | passes audio from Max to Node at 16 kHz |
 | `still-voice-mouth.js` | writes the mouth track into the `buffer~` that `gen~` reads. No files in between |
 | `lib/reservoir.js` | the reservoir: `learn`, `recall`, `mutate` |
-| `lib/speech.js` | speech to text |
+| `lib/speech.js` | speech to text, and the sound measurements for Disturb |
 | `lib/mouth.js` | the voice, part 1: text to phonemes to a track of mouth positions |
 | `lib/formant.genexpr` | the voice, part 2: the synth, compiled into the patch's `gen~` |
 | `lib/setup.js`, `lib/downloads.json` | the first download, with pinned versions and checksums |
@@ -109,6 +174,6 @@ In the patch, boxes are grouped in titled sections and cables run straight down.
 
 The tests run with the Node that ships with Max, in `resources/packages/Node for Max/source/bin`.
 
-Third-party parts: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 1.13.8 (Apache 2.0, includes espeak-ng, GPL 3),
+Third-party parts, all downloaded on first use: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 1.13.8 (Apache 2.0),
 [espeak-ng for JavaScript](https://www.npmjs.com/package/espeak-ng) 1.0.2 (GPL 3),
 listening model by [Kroko / Banafo](https://huggingface.co/Banafo/Kroko-ASR) (see its license before commercial use).
