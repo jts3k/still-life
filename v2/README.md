@@ -227,6 +227,107 @@ drop the .tox into /project1 by hand, name it `StreamDiffusionTD` and build agai
 
 One body at a time. *Person* on Auto stays with one body until it is gone, then takes the other.
 
+### 8. Collage (`/project1/collage`)
+
+The four cameras layered through four masks cut along the body, so the collage changes with the pose. Needs steps 2 and 6.
+
+```
+exec(open(project.folder + '/../scripts/td/build.py').read(), {**globals(), 'ONLY': ['collage']})
+```
+
+Run the tracker and project `COLLAGE_OUT`. Each camera owns one limb, laid out like the cameras: the dancer's right
+arm TL, left arm TR, right leg BL, left leg BR. Facing the camera, their right is on the picture's left; when they turn
+round the cameras swap sides. With nobody there, each camera keeps its own quarter of the frame.
+
+| Node | What to look at |
+|---|---|
+| `masks` | all four at once: red TL, green TR, blue BL, alpha BR. They add up to 1 everywhere |
+| `mask_TL` … `mask_BR` | one each, white where that camera shows, already turned like refocus. Use them for your own layering |
+| `view_TL` … `view_BR` | the cameras, from refocus's `shift_XX`: lined up at the focus distance |
+
+| Knob | What it does |
+|---|---|
+| *Cut* | *Nearest limb*: every pixel goes to the limb it is closest to, so the seams run between the limbs and through the torso. *Wedges from the hips*: the frame is cut into four slices that open and close as arms and legs spread |
+| *Person*, *Which body* | whose pose cuts the frame. *Predicted* cuts along where the body is going |
+| *Seam softness* | 0 = hard cut, higher = the cameras blend across the seams |
+| *Seam lines*, *Seam colour* | draw the cuts |
+
+The views only line up at refocus's *Focus*. Turn on refocus's *Auto* so the body lines up and the seams show only in
+the room behind it; with Auto off the seams also cut through the body.
+
+### 9. Camo (`/project1/camo`)
+
+The four cameras as camouflage blobs. The pose doesn't cut the frame here: it sets how the blobs look (size,
+stretch, angle, warp, detail, how fast they morph, how soft their edges are, how much of each camera shows). You teach
+it which pose means which look, by example. Needs steps 2 and 6.
+
+```
+exec(open(project.folder + '/../scripts/td/build.py').read(), {**globals(), 'ONLY': ['camo']})
+```
+
+**Teaching it**, the Regressor's way:
+1. *Knobs from* = *By hand*. Dial a look on the *Look* page.
+2. The dancer holds (or moves in) a pose. Press *Record example*: it keeps the pose ten times a second for
+   *Recording length*, each paired with the knobs as they are. *Recording starts after* gives you time to get into place.
+3. Repeat with other looks and other poses. Three to six recordings that differ a lot work better than many similar ones.
+4. *Knobs from* = *The pose, learned from examples*. In between poses it blends between their looks.
+
+Examples are saved to `v2/config/camo_examples.json` straight away and survive restarts. *Forget last recording*
+undoes one Record.
+
+| Learn page | What it does |
+|---|---|
+| *Blend between examples* | low = it snaps to the closest example's look, high = everything is a soft mix |
+| *Shape of the body counts* | how much the body's shape decides (where the limbs are around the hips, whatever the size) |
+| *Place in the picture counts* | how much where the body stands decides |
+| *Speed counts* | how much moving fast or slow decides: record a still pose and a fast phrase with different looks |
+| *Glide* | seconds to move to a new look |
+| *Status* | how many recordings, and which one the current pose is closest to |
+| *Knobs from* = *The Regressor* | instead of learning here, listen for `/camo` on port 9014: one 0..1 value per knob, in the *Look* page's order (Size ... BR share) |
+
+| Look page | What it does |
+|---|---|
+| *Blob size* | in picture heights |
+| *Stretch*, *Angle* | long blobs, lying at that angle (0 = flat) |
+| *Warp* | wobbly, torn edges |
+| *Detail* | ragged small bits on the edges |
+| *Flow* | how fast the blobs morph |
+| *Edge softness* | 0 = hard cut, 1 = the cameras blend |
+| *TL share* ... *BR share* | how much of the frame each camera gets |
+| *Blobs ride with the body* | not learned. 1 = the pattern moves with the hips, 0 = it stays put |
+
+`pose_to_knobs` shows the knobs in use, plus `speed` (torso lengths per second) to help pick speeds worth recording.
+`mask_TL` … `mask_BR`, `masks` and `CAMO_OUT` work as in step 8.
+
+### 10. Sculpture (`/project1/sculpture`)
+
+The body's joints joined the wrong way (a foot to a shoulder, a wrist to the other knee) as beams of brushed steel,
+chrome, clear plexiglass or tinted acrylic. It follows the dancer but does not look like a body. Ray-marched in a shader:
+MediaPipe gives only 2D joints, so each joint gets a made-up depth from the seed, and beams cross in front of and behind
+each other. Needs steps 2 and 6 (and 8 or 9 to stand in front of the collage or camo).
+
+```
+exec(open(project.folder + '/../scripts/td/build.py').read(), {**globals(), 'ONLY': ['sculpture']})
+```
+
+Run the tracker and project `SCULPTURE_OUT`.
+
+| Knob | What it does |
+|---|---|
+| *Material*, *Tint* | steel and chrome take only a little of the tint; plexiglass a hint; acrylic all of it |
+| *Beam profile* | round rod, square bar, or flat plate (plates face the audience, which suits plexiglass) |
+| *Beams*, *Which joints (seed)* | how many, and which pairs. Real bones are never used. Each seed is a different sculpture |
+| *New joints every* | a new seed every so many seconds: the structure rebuilds itself |
+| *Thickness*, *Overshoot* | in torso lengths, so it scales with the dancer's distance. Overshoot runs beams past their joints |
+| *Weld*, *Node size* | melt beams together where they meet, and put a ball or block on each joint |
+| *Depth*, *Spin* | how far the made-up depth spreads the joints, and turning the sculpture about the hips |
+| *Behind it*, *Picture brightness* | what it stands in front of and bends: the refocus picture, the collage, the camo, or black |
+| *Room in the reflections* | 0 = a photo studio with softboxes, 1 = mostly the camera's picture |
+| *Refraction* | how much plexiglass and acrylic bend what is behind them |
+| *Join both dancers* | beams between the two bodies as well, when both are there |
+| *Smooth the joints* | seconds; calms tracker jitter |
+| *Fade unsure predictions* | with *Which body* = *Predicted*: 0 = always solid, 1 = fades as far as the prediction is unsure (it is borrowing a past moment that is not much like now) |
+
 ## Voice (separate from TD)
 
 [voice/](voice/README.md): a Max patch and Max for Live device with a synthetic voice that talks by itself,
