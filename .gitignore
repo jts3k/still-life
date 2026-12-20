@@ -24,3 +24,7 @@ videos/
 v2/models/*.task
 # tracker output when started from TD
 v2/logs/
+# v2 voice: speech library and models (downloaded on first use), test patch
+v2/voice/runtime/
+v2/voice/selftest.*
+v2/voice/StillVoice.zip

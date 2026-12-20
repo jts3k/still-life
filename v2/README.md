@@ -226,3 +226,8 @@ drop the .tox into /project1 by hand, name it `StreamDiffusionTD` and build agai
 | *Stick figures opacity* | 0 hides the lines |
 
 One body at a time. *Person* on Auto stays with one body until it is gone, then takes the other.
+
+## Voice (separate from TD)
+
+[voice/](voice/README.md): a Max patch and Max for Live device with a synthetic voice that talks by itself,
+out of a reservoir that learns from the speech it hears. Windows and Mac. It uses OSC ports 9020 (in) and 9021 (out).

@@ -1,0 +1,23 @@
+[
+  {"name": "mutate",   "label": "Mutate",   "min": 0,    "max": 1,    "init": 0.35, "hint": "How far it strays from what it has heard. 0 = repeats remembered phrases word for word, 1 = only their length is kept."},
+  {"name": "temp",     "label": "Temp",     "min": 0.02, "max": 0.3,  "init": 0.05, "hint": "Randomness of letter choice. Low = real words it has learned, high = babble."},
+  {"name": "disturb",  "label": "Disturb",  "min": 0,    "max": 1.5,  "init": 0.25, "hint": "How hard the sound in the room (level, brightness, onsets) shakes the reservoir. Loud moments mutate more."},
+  {"name": "chaos",    "label": "Chaos",    "min": 0,    "max": 0.4,  "init": 0.12, "hint": "How much loudness raises the temperature."},
+  {"name": "feedback", "label": "Feedback", "min": 0.5,  "max": 1.4,  "init": 0.95, "hint": "Spectral radius. Below 1 echoes fade, above 1 the reservoir sustains itself."},
+  {"name": "leak",     "label": "Leak",     "min": 0.05, "max": 1,    "init": 0.6,  "hint": "Low = slow, geological. High = nervous, quick."},
+  {"name": "learn",    "label": "Learn",    "min": 0,    "max": 1,    "init": 0.6,  "hint": "How strongly each phrase is learned, from now on. 0 = it only knows the source text, 1 = it mostly repeats people."},
+  {"name": "forget",   "label": "Forget",   "min": 0,    "max": 0.5,  "init": 0.05, "hint": "How much of everything older fades each time a phrase is learned."},
+  {"name": "listen",   "label": "Listen",   "toggle": true, "init": 1, "hint": "Transcribe the audio input and learn from it."},
+  {"name": "hearself", "label": "Hear self","toggle": true, "init": 1, "hint": "Keep listening while speaking. Off = it only listens while it is silent, for example at Speed 0."},
+  {"name": "speak",    "label": "Speak",    "toggle": true, "init": 1, "gen": true, "hint": "Off = silent, the text carries on."},
+  {"name": "freeze",   "label": "Freeze",   "toggle": true, "init": 0, "gen": true, "hint": "Hold the formant voice where it is, mid-vowel. New phrases wait."},
+  {"name": "volume",   "label": "Volume",   "min": -60,  "max": 6,    "init": 0,    "gen": true, "unit": 4, "hint": "Loudness of the voice."},
+  {"name": "speed",    "label": "Speed",    "min": 0,    "max": 2,    "init": 1,    "gen": true, "hint": "How fast it talks, also mid-word. 0 = no speech and no text."},
+  {"name": "pitch",    "label": "Pitch",    "min": 30,   "max": 800,  "init": 110,  "gen": true, "unit": 3, "curve": 3, "hint": "Base pitch of the formant voice."},
+  {"name": "melody",   "label": "Melody",   "min": -2,   "max": 4,    "init": 1,    "gen": true, "hint": "Depth of the spoken melody. 0 = monotone, below 0 = upside down."},
+  {"name": "formant",  "label": "Formant",  "min": 0.4,  "max": 2.5,  "init": 1,    "gen": true, "curve": 2, "hint": "Size of the head. Low = giant, high = insect."},
+  {"name": "breath",   "label": "Breath",   "min": 0,    "max": 1,    "init": 0,    "gen": true, "hint": "From voice to whisper."},
+  {"name": "tension",  "label": "Tension",  "min": 0,    "max": 1,    "init": 0.5,  "gen": true, "hint": "Vocal cords. Low = soft and dull, high = pressed and buzzing."},
+  {"name": "ring",     "label": "Ring",     "min": 0,    "max": 1,    "init": 0.5,  "gen": true, "hint": "How long the mouth resonates. Low = muffled, high = the formants whistle."},
+  {"name": "glide",    "label": "Glide",    "min": 0,    "max": 1,    "init": 0,    "gen": true, "hint": "How lazily mouth and pitch move. High = words melt into each other."}
+]

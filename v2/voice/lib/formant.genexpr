@@ -1,0 +1,94 @@
+// The formant voice: a Klatt-style synth that plays the mouth track made by mouth.js.
+// in1: impulse = start the track. out1: voice, out2: 1 while playing. Speed 0 = silent, and it waits where it is.
+// Every Param can move at any moment, also in the middle of a word.
+// (test/formant.test.js runs this same file in Node, so keep to plain statements: no loops or functions.)
+Buffer ctl("stillvoice-mouth");
+Param frames(0, min=0);
+Param speed(1, min=0, max=4);
+Param speak(1, min=0, max=1);
+Param volume(0, min=-60, max=12);
+Param freeze(0, min=0, max=1);
+Param pitch(110, min=20, max=1000);
+Param melody(1, min=-3, max=4);
+Param formant(1, min=0.3, max=3);
+Param breath(0, min=0, max=1);
+Param tension(0.5, min=0, max=1);
+Param ring(0.5, min=0, max=1);
+Param glide(0, min=0, max=1);
+History pos(0); History playing(0); History env(0); History amp(0); History phase(0); History wob(0); History tilt(0);
+History sf1(500); History sf2(1500); History sf3(2500); History sp(110); History sf(1);
+History na1(0); History na2(0); History nb1(0); History nb2(0);
+History a1(0); History a2(0); History b1(0); History b2(0); History c1(0); History c2(0);
+History d1(0); History d2(0); History e1(0); History e2(0); History f1(0); History f2(0);
+
+T = 1 / samplerate;
+p = pos; on = playing;
+if (in1 > 0.5) { p = 0; on = 1; }
+
+// the mouth, now
+mel = peek(ctl, p, 0, interp="linear", boundmode="clamp") * 48;
+av = peek(ctl, p, 1, interp="linear", boundmode="clamp");
+ah = peek(ctl, p, 2, interp="linear", boundmode="clamp");
+af = peek(ctl, p, 3, interp="linear", boundmode="clamp");
+t1 = peek(ctl, p, 4, interp="linear", boundmode="clamp") * 8000;
+t2 = peek(ctl, p, 5, interp="linear", boundmode="clamp") * 8000;
+t3 = peek(ctl, p, 6, interp="linear", boundmode="clamp") * 8000;
+nas = peek(ctl, p, 7, interp="linear", boundmode="clamp");
+ff = peek(ctl, p, 8, interp="linear", boundmode="clamp") * 8000;
+fw = peek(ctl, p, 9, interp="linear", boundmode="clamp") * 8000;
+
+// glide: how slowly the mouth reaches its targets, up to about half a second
+k = 1 - exp(-T / (0.0005 + 0.5 * glide * glide));
+g1 = sf1 + (t1 - sf1) * k;
+g2 = sf2 + (t2 - sf2) * k;
+g3 = sf3 + (t3 - sf3) * k;
+ks = 1 - exp(-T / 0.01);
+size = sf + (formant - sf) * ks;
+
+// throat: a glottal pulse plus breath noise that follows its opening
+f0 = sp + (pitch * pow(2, mel * melody / 12) - sp) * (1 - exp(-T / (0.005 + 0.3 * glide * glide)));
+w = wob + (noise() - wob) * 0.0008;
+ph = phase + f0 * (1 + w * 0.6) * T;
+ph = ph - floor(ph);
+open = 0.8 - 0.45 * tension;
+t = ph / open;
+isopen = t < 1;
+pulse = isopen * t * (2 - 3 * t);
+lp = tilt + (pulse - tilt) * (1 - exp(-6.2831853 * 700 * pow(12, tension) * T));
+hiss = noise();
+src = lp * av * (1 - 0.85 * breath) + hiss * 0.12 * (ah + av * breath * 1.2) * (0.4 + 0.6 * isopen);
+
+// nose: a pole and a zero that cancel until the velum opens
+npr = exp(-314.159 * T); npb = 2 * npr * cos(6.2831853 * 270 * size * T); npc = -npr * npr;
+nzb = 2 * npr * cos(6.2831853 * (270 + 200 * nas) * size * T);
+n0 = (src - nzb * na1 - npc * na2) * (1 - npb - npc) / (1 - nzb - npc) + npb * nb1 + npc * nb2;
+
+// mouth: five resonances in a row. ring narrows them until they sing
+bw = pow(8, 1 - 2 * ring);
+top = samplerate * 0.45;
+ra = exp(-3.14159265 * 70 * bw * T); ba = 2 * ra * cos(6.2831853 * min(g1 * size, top) * T); ca = -ra * ra;
+ya = (1 - ba - ca) * n0 + ba * a1 + ca * a2;
+rb = exp(-3.14159265 * 100 * bw * T); bb = 2 * rb * cos(6.2831853 * min(g2 * size, top) * T); cb = -rb * rb;
+yb = (1 - bb - cb) * ya + bb * b1 + cb * b2;
+rc = exp(-3.14159265 * 150 * bw * T); bc = 2 * rc * cos(6.2831853 * min(g3 * size, top) * T); cc = -rc * rc;
+yc = (1 - bc - cc) * yb + bc * c1 + cc * c2;
+rd = exp(-3.14159265 * 250 * bw * T); bd = 2 * rd * cos(6.2831853 * min(3400 * size, top) * T); cd = -rd * rd;
+yd = (1 - bd - cd) * yc + bd * d1 + cd * d2;
+re = exp(-3.14159265 * 300 * bw * T); be = 2 * re * cos(6.2831853 * min(4300 * size, top) * T); ce = -re * re;
+ye = (1 - be - ce) * yd + be * e1 + ce * e2;
+
+// teeth and lips: s, sh, f and the bursts of t, k, p
+rf = exp(-3.14159265 * fw * T); th = 6.2831853 * min(ff * sqrt(size), top) * T;
+yf = (1 - rf) * sqrt(1 - 2 * rf * cos(2 * th) + rf * rf) * hiss * af + 2 * rf * cos(th) * f1 - rf * rf * f2;
+
+level = env + (on * speak * (speed > 0.001) - env) * (1 - exp(-T / 0.004));
+loud = amp + (pow(10, volume / 20) - amp) * (1 - exp(-T / 0.02));
+out1 = tanh((ye * 0.45 * pow(bw, 0.4) + yf * 0.45) * 1.2) * level * loud;
+out2 = on;
+
+p = p + on * speed * (1 - freeze) * 1000 * T;
+if (p >= frames - 1) { on = 0; }
+pos = p; playing = on; env = level; amp = loud; phase = ph; wob = w; tilt = lp;
+sf1 = g1; sf2 = g2; sf3 = g3; sp = f0; sf = size;
+na2 = na1; na1 = src; nb2 = nb1; nb1 = n0;
+a2 = a1; a1 = ya; b2 = b1; b1 = yb; c2 = c1; c1 = yc; d2 = d1; d1 = yd; e2 = e1; e1 = ye; f2 = f1; f1 = yf;
