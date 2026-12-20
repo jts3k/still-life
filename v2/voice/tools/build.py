@@ -199,7 +199,7 @@ def build(kind, test=None, volume=0):
     # ---- 6 buttons and OSC ----
     p.section("6  Buttons", "Messages to the script", (830, 1190), (330, 250))
     for i, (label, text, hint) in enumerate((("Relearn", "relearn", "Rebuild the memory at the current Feedback and Leak."),
-                                             ("Forget all", "reset", "Forget everything it has heard, back to source.txt."))):
+                                             ("Forget all", "reset", "Empty the memory: the text file and everything it has heard."))):
         x = 840 + 106 * i
         p.chain(p.button((x, 1260), (8, 96 + 22 * i, 118, 18), {"reset": "Reset"}.get(text, label), label, hint), p.msg(text, (x, 1300)), p.obj("s ---node", (x, 1340), 1, 0))
     p.chain(p.button((1052, 1260), (8, 140, 118, 18), "Source", "Source text…", "Learn from another .txt file."), p.obj("opendialog TEXT", (1052, 1300), 1, 2, ["", "bang"], w=102),

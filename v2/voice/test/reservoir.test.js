@@ -26,7 +26,7 @@ const said = Array.from({ length: 200 }, () => r.utter({ ...P, mutate: 0 }).text
 assert(said.every(t => source.includes(t) || t === 'the purple elephant keeps dancing on the roof'), 'mutate 0 must repeat what it knows');
 assert(said.includes('the purple elephant keeps dancing on the roof') && said.some(t => source.includes(t)));
 for (let i = 0; i < 5; i++) console.log('utter:', r.utter(P).text);
-{ const e = new Reservoir({ n: 50 }); assert(e.utter(P).text, 'an empty memory still speaks'); }
+{ const e = new Reservoir({ n: 50 }); assert(e.empty && !e.utter(P).text, 'an empty memory is silent'); e.learn('one phrase is enough', P); assert.equal(e.utter({ ...P, mutate: 0 }).text, 'one phrase is enough'); e.setSource('A file.'); e.setSource(''); assert(e.empty && e.W.every(w => w === 0), 'forgets all'); }
 time('relearn', () => r.relearn({ feedback: 1.1, leak: .5 }));
 assert.equal(r.mutate('', P).text, '');
 for (let i = 0; i < 300; i++) { const o = r.mutate('a b c', { ...P, mutate: 1, temp: .3 }, [[1, 1, 1]]); assert(o.text.split(' ').every(Boolean)); }

@@ -15,7 +15,7 @@ You need Max 9, or Ableton Live 12 Suite (or Live with Max for Live). Windows, o
    - **Max:** open `StillVoice.maxpat` and turn audio on. It listens to input 1.
 3. The first time on a computer it downloads what it needs by itself (about 75 MB). The line at the bottom shows how far it is.
    It starts speaking early on, and starts listening at **ready**. After that it works offline.
-4. Talk to it, or type in the box and press Enter. What it hears turns up in what it says.
+4. Its memory starts empty, so it is silent. Talk to it, type in the box and press Enter, or load a text with **Source text…**. What it hears turns up in what it says.
 
 Through speakers it also hears, and learns from, itself. If you don't want that, use headphones or keep the mic away
 from the speakers. The voice replaces the track's sound, so you don't hear the mic itself.
@@ -30,7 +30,7 @@ from the speakers. The voice replaces the track's sound, so you don't hear the m
 | **Chaos** | How much loudness adds to Temp |
 | **Feedback** | Below 1, echoes of earlier words fade. Above 1 the reservoir feeds itself |
 | **Leak** | Low = slow and stuck, high = quick and nervous |
-| **Learn** | How strongly each phrase is learned, from now on, and how often it comes back. 0 = it only knows its source text |
+| **Learn** | How strongly each phrase is learned, from now on, and how often it comes back. 0 = it learns nothing from people |
 | **Forget** | How much older memory fades with each new phrase |
 
 | Voice | What it does |
@@ -51,8 +51,8 @@ from the speakers. The voice replaces the track's sound, so you don't hear the m
 | **Speak** | Off = silent, but the text carries on |
 | **Freeze** | Holds the current sound. On a vowel it becomes a drone to play with the dials |
 | **Relearn** | Rebuilds its memory at the current Feedback and Leak. Until then, moving those two bends the speech |
-| **Forget all** | Back to the source text |
-| **Source text…** | Learn from another .txt file. To change the default, edit `source.txt` |
+| **Forget all** | Empties the memory: the text file and everything heard. It falls silent after the current phrase |
+| **Source text…** | Start from a .txt file, up to 12,000 characters. This replaces everything it knows. `source.txt` is an example |
 
 The voice dials act at once. The memory dials count from the next phrase on.
 
@@ -82,7 +82,8 @@ It sends `/voice/heard "…" final`, `/voice/said "…"`, `/voice/speaking 0/1` 
 
 ## If something is wrong
 
-- **Nothing is heard:** check the level meter. In Live, Monitor must be **In**. Also check **Listen** is on.
+- **It says nothing:** its memory may be empty, or **Speed**, **Speak** or **Volume** may be down.
+- **It does not hear you:** check the level meter. In Live, Monitor must be **In**. Also check **Listen** is on.
 - **"OSC port 9020 is already in use":** another copy is open. Everything except OSC input still works.
 - **The download fails:** it tries again every 30 seconds. Finished parts are kept.
 - **Mac: a library could not be loaded:** delete the `runtime` folder and open it again on that Mac. Don't copy `runtime` between computers.

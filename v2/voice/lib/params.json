@@ -5,7 +5,7 @@
   {"name": "chaos",    "label": "Chaos",    "min": 0,    "max": 0.4,  "init": 0.12, "hint": "How much loudness raises the temperature."},
   {"name": "feedback", "label": "Feedback", "min": 0.5,  "max": 1.4,  "init": 0.95, "hint": "Spectral radius. Below 1 echoes fade, above 1 the reservoir sustains itself."},
   {"name": "leak",     "label": "Leak",     "min": 0.05, "max": 1,    "init": 0.6,  "hint": "Low = slow, geological. High = nervous, quick."},
-  {"name": "learn",    "label": "Learn",    "min": 0,    "max": 1,    "init": 0.6,  "hint": "How strongly each phrase is learned, from now on. 0 = it only knows the source text, 1 = it mostly repeats people."},
+  {"name": "learn",    "label": "Learn",    "min": 0,    "max": 1,    "init": 0.6,  "hint": "How strongly each phrase is learned, from now on. 0 = it learns nothing from people, 1 = it mostly repeats people."},
   {"name": "forget",   "label": "Forget",   "min": 0,    "max": 0.5,  "init": 0.05, "hint": "How much of everything older fades each time a phrase is learned."},
   {"name": "listen",   "label": "Listen",   "toggle": true, "init": 1, "hint": "Transcribe the audio input and learn from it."},
   {"name": "hearself", "label": "Hear self","toggle": true, "init": 1, "hint": "Keep listening while speaking. Off = it only listens while it is silent, for example at Speed 0."},

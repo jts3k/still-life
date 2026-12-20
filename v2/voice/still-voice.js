@@ -4,7 +4,7 @@
 'use strict';
 const path = require('path'), fs = require('fs'), dgram = require('dgram');
 const Max = require('max-api');
-const { Reservoir, chunks } = require('./lib/reservoir');
+const { Reservoir, chunks, MAX_SEED } = require('./lib/reservoir');
 const { setup, isReady } = require('./lib/setup');
 const { Ears } = require('./lib/speech');
 const mouth = require('./lib/mouth');
@@ -12,8 +12,8 @@ const osc = require('./lib/osc');
 
 const DEFS = require('./lib/params.json'), PARAMS = new Map(DEFS.map(d => [d.name, d]));
 const P = Object.fromEntries(DEFS.map(d => [d.name, d.init]));
-const SOURCE = path.join(__dirname, 'source.txt');
 const MAX_FRAMES = 40000;                   // 40 s at Speed 1; has to fit the patch's buffer~
+const EMPTY = 'memory is empty: talk, type or load a text';
 const TICK = 100, RETRY = 30000;            // ms
 
 /* ---------- output ---------- */
@@ -30,7 +30,7 @@ let current = null, preparing = false, waitUntil = 0, deafUntil = 0, sounding = 
 const requests = [];                        // text to speak unchanged, before anything else
 
 async function next() {                     // made at the last moment, so every dial counts from the next phrase on
-  if (current || preparing || !P.speed || Date.now() < waitUntil || !mouth.available()) return;
+  if (current || preparing || !P.speed || Date.now() < waitUntil || !mouth.available() || (mind.empty && !requests.length)) return;
   preparing = true;
   try {
     const text = requests.shift() || mind.utter(P, disturbance()).text, track = await mouth.toTrack(text);
@@ -82,7 +82,11 @@ function param(name, value) {
 const fromOutside = (name, value) => { if (param(name, value)) out('ui', name, P[name]); };    // moves the dial, which moves the synth
 
 function readSource(file) {
-  mind.setSource(fs.readFileSync(file, 'utf8')); status(`learned ${mind.source.length} letters from ${path.basename(file)}`);
+  const text = fs.readFileSync(file, 'utf8'); mind.setSource(text);
+  status(mind.empty ? `nothing to learn in ${path.basename(file)}` : `learned ${mind.source.length} characters from ${path.basename(file)}${mind.source.length === MAX_SEED ? ' (the limit)' : ''}`);
+}
+function forget() {                         // everything: text file and heard phrases
+  mind.setSource(''); if (ears) ears.restart(); out('partial', ''); status(EMPTY);
 }
 const relearn = () => { mind.relearn(P); status(`relearned at feedback ${P.feedback.toFixed(2)}, leak ${P.leak.toFixed(2)}`); };
 
@@ -93,7 +97,7 @@ async function load() {                     // the first time on a computer this
   try {
     status('loading ears…'); await new Promise(r => setTimeout(r, 50));
     ears = new Ears({ onPartial: partial, onPhrase: heard });
-    status('ready');
+    status(mind.empty ? `ready, ${EMPTY}` : 'ready');
   } catch (e) { fail('listening', e); }
 }
 
@@ -104,7 +108,7 @@ const commands = {
   text: (...a) => heard(words(a)),          // treat as if it had been heard
   say: (...a) => requests.push(...chunks(words(a))),       // speak unchanged, next
   relearn,
-  reset: () => readSource(SOURCE),          // forget everything heard
+  reset: forget,
   disturb3: (...a) => { override = { t: Date.now(), a: [0, 1, 2].map(i => Math.min(1, Math.max(0, +a[i] || 0))) }; },
 };
 for (const [name, f] of Object.entries(commands)) Max.addHandler(name, guard(name, f));
@@ -139,7 +143,6 @@ function route(address, args) {
 
 process.on('unhandledRejection', e => fail('error', e));
 
-guard('source.txt', readSource)(SOURCE);
 waitUntil = Date.now() + 1000;              // the dials answer first
 out('ready');
 for (const d of DEFS) out('ui', d.name, 'outputvalue');     // asks every dial for its value,

@@ -80,9 +80,10 @@ class Reservoir {
 
   /* ---------- learning ---------- */
 
+  // Replaces everything it knows. '' = empty.
   setSource(text) {
-    this.source = clean(text);
-    this.sentences = this.source.slice(0, MAX_SEED).split(/(?<=[.?!]) /).flatMap(chunks).filter(s => /[a-z]/.test(s));
+    this.source = clean(text).slice(0, MAX_SEED); this.x.fill(0);
+    this.sentences = this.source.split(/(?<=[.?!]) /).flatMap(chunks).filter(s => /[a-z]/.test(s));
     this.history = []; this.relearn();
   }
 
@@ -94,7 +95,7 @@ class Reservoir {
     this.lx = new Float32Array(this.n);     // the learning state, separate from the speaking state
     if (this.source) {
       let s = this.source + ' '; while (s.length < SEED_CHARS) s += this.source + ' ';
-      this._accumulate(encode(s.slice(0, MAX_SEED)), 1);
+      this._accumulate(encode(s), 1);
     }
     for (const h of this.history) this._add(h);
     this._solve();
@@ -220,11 +221,12 @@ class Reservoir {
     for (const q of from) { u -= q.w; if (u <= 0) { pick = q; break; } }
     return this.last = pick ? pick.text : '';
   }
-  // The next thing to say, with nobody asking.
-  utter(p, envelope) { const from = this.recall(); return from ? this.mutate(from, p, envelope) : this.dream(6, p, envelope); }
+  get empty() { return !this.sentences.length && !this.history.length; }
+  // The next thing to say, with nobody asking. Nothing, if it knows nothing.
+  utter(p, envelope) { const from = this.recall(); return from ? this.mutate(from, p, envelope) : { text: '', words: 0, changed: 0 }; }
 
   // Speech with no transcript: the reservoir alone.
   dream(nWords, p, envelope) { return this.mutate(Array(nWords).fill('still').join(' '), { ...p, mutate: 1 }, envelope); }
 }
 
-module.exports = { Reservoir, clean, chunks, ALPHABET };
+module.exports = { Reservoir, clean, chunks, MAX_SEED, ALPHABET };

@@ -1802,7 +1802,7 @@
      ],
      "parameter_enable": 1,
      "varname": "Learn",
-     "annotation": "How strongly each phrase is learned, from now on. 0 = it only knows the source text, 1 = it mostly repeats people.",
+     "annotation": "How strongly each phrase is learned, from now on. 0 = it learns nothing from people, 1 = it mostly repeats people.",
      "annotation_name": "Learn",
      "saved_attribute_attributes": {
       "valueof": {
@@ -4064,7 +4064,7 @@
      "mode": 0,
      "parameter_enable": 1,
      "varname": "Reset",
-     "annotation": "Forget everything it has heard, back to source.txt.",
+     "annotation": "Empty the memory: the text file and everything it has heard.",
      "annotation_name": "Forget all",
      "saved_attribute_attributes": {
       "valueof": {
